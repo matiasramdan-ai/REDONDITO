@@ -18,7 +18,7 @@ module load fftw-gnu/3.3.11
 FFTW=/opt/ohpc/pub/libs/gnu15/fftw/3.3.11
 OPENBLAS=/opt/ohpc/pub/libs/gnu15/openblas/0.3.30/lib
 GFORTRAN=/opt/ohpc/pub/compiler/gcc/15.2.0/lib64
-SHTNS=$HOME/SHTNS
+SHTNS=$HOME/codigo/SHTNS
 SP=../../src/sphp-gpu
 FC="mpifort -cpp -O3 -funroll-loops -DGDOUBLE_PRECISION -DIKIND_=8"
 FC="$FC -DCSIZE_=32 -DNSTRIP_=1 -DGHOST_GPU -DGPU_AMD"
@@ -35,9 +35,11 @@ $FC -c ../../src/utils/gtimer_mod.f90 ../../src/memmgt/gdevice_mod.f90 \
   $SP/fprecision_mod.F90 $SP/gfft_bindings.F90 $SP/sphp_mod.F90 \
   $SP/fcgram_mod.f90 $SP/sphp_sca.F90 $SP/sphp_vec.F90 \
   ../../src/memmgt/gmem_mod.f90 ../../src/pseudo/pseudospec_mod.f90 \
-  ../../src/memmgt/workspace.f90 ../../src/pseudo/pseudospec_hd.f90
+  ../../src/memmgt/workspace.f90 ../../src/pseudo/pseudospec_hd.f90 \
+  ../../src/memmgt/gstate_mod.f90
 $FC -I../../src/boundary -c ../../src/boundary/boundary_mod.f90
 OBJ="gtimer_mod.o gdevice_mod.o fprecision_mod.o gfft_bindings.o"
 OBJ="$OBJ sphp_mod.o fcgram_mod.o sphp_sca.o sphp_vec.o gmem_mod.o"
 OBJ="$OBJ pseudospec_mod.o workspace.o pseudospec_hd.o boundary_mod.o"
+OBJ="$OBJ gstate_mod.o"
 $FC ../../src/prueba_gpu.f90 $OBJ $LIBS -o ../../bin/amd/prueba_gpu
