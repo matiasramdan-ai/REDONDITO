@@ -3,7 +3,8 @@
 ! DESCRIPTION: Forms base class for all PDEs
 !
 ! SPECTER version of GHOST's equation_base.f90 (new_paradigm branch),
-! with end_stage and sync_host.
+! with end_stage and sync_host. REDONDITO: write_states writes the
+! state members in spectral space, as they are.
 !
 ! DATE       : 11/29/25 (DLR)
 ! ===================================================================
@@ -130,84 +131,28 @@ CONTAINS
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Concrete method to write field states
+  !! Concrete method to write field states. Each member of
+  !! the state is written as it is, in spectral space, with
+  !! the complex I/O plan (these are the files to restart a
+  !! run). The fields in physical space (velocity, vorticity)
+  !! are written by each solver in its own write_states.
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine write_states(this, uin, planio)
-    use grid
     use iovar
     use status
     use filefmt
-    use fft
-    use commtypes
     implicit none
 
     class (EquationBase), intent   (in)             :: this
     type    (GStateComp), intent(inout)             :: uin(:)
     type        (ioplan), intent   (in)             :: planio
-    complex    (kind=GP), pointer, dimension(:,:,:) :: C1,C2,C3
-    complex    (kind=GP), pointer, dimension(:,:,:) :: C4,C5,C6
-    real       (kind=GP), pointer, dimension(:,:,:) :: R1,R2,R3
-    real       (kind=GP)                            :: rmp
-    integer                          :: i,j,k,state_size,nc
-    logical                          :: bret
+    integer                          :: nc
 
     WRITE(ext, fmtext) tind
-    call this%workspace_%get_complex_tmp(C1,bret)
-    call this%workspace_%get_real_tmp   (R1,bret)
-    state_size = this%state_size()
-    do nc = 1,state_size
-      rmp = 1.0_GP/(real(nx,kind=GP)*real(ny,kind=GP)*real(nz,kind=GP))
-!$omp parallel do collapse(2) private (k)
-      do i = ista,iend
-         do j = 1,ny
-            do concurrent (k=1:nz)
-              C1(k,j,i) = uin(nc)%ccomp(k,j,i)*rmp
-            end do
-         end do
-      end do
-      call fftp3d_complex_to_real(planfc,C1,R1,MPI_COMM_WORLD)
-      call io_write(1,this%odir_,trim(this%sstate_(nc)),ext,planio,R1)
+    do nc = 1,this%state_size()
+      call io_writec(1,this%odir_,trim(this%sstate_(nc)),ext,planio, &
+                     uin(nc)%ccomp)
     end do
-    if ( outs .ge. 1) then
-      call this%workspace_%get_complex_tmp(C2,bret)
-      call this%workspace_%get_complex_tmp(C3,bret)
-      call this%workspace_%get_complex_tmp(C4,bret)
-      call this%workspace_%get_complex_tmp(C5,bret)
-      call this%workspace_%get_complex_tmp(C6,bret)
-      call this%workspace_%get_real_tmp   (R2,bret)
-      call this%workspace_%get_real_tmp   (R3,bret)
-      select type (this)
-      class is (VelocityBase)
-!$omp parallel do collapse(2) private (k)
-        do i = ista,iend
-           do j = 1,ny
-              do concurrent (k=1:nz)
-                C1(k,j,i) = uin(this%VELOCITY  )%ccomp(k,j,i)*rmp
-                C2(k,j,i) = uin(this%VELOCITY+1)%ccomp(k,j,i)*rmp
-                C3(k,j,i) = uin(this%VELOCITY+2)%ccomp(k,j,i)*rmp
-              end do
-           end do
-        end do
-        call curlk(C2,C3,C4,1)
-        call curlk(C1,C3,C5,2)
-        call curlk(C1,C2,C6,3)
-        call fftp3d_complex_to_real(planfc,C4,R1,MPI_COMM_WORLD)
-        call fftp3d_complex_to_real(planfc,C5,R2,MPI_COMM_WORLD)
-        call fftp3d_complex_to_real(planfc,C6,R3,MPI_COMM_WORLD)
-        call io_write(1,this%odir_,'wx',ext,planio,R1)
-        call io_write(1,this%odir_,'wy',ext,planio,R2)
-        call io_write(1,this%odir_,'wz',ext,planio,R3)
-      end select
-      call this%workspace_%free_complex_tmp(C2)
-      call this%workspace_%free_complex_tmp(C3)
-      call this%workspace_%free_complex_tmp(C4)
-      call this%workspace_%free_complex_tmp(C5)
-      call this%workspace_%free_complex_tmp(C6)
-      call this%workspace_%free_real_tmp   (R2)
-      call this%workspace_%free_real_tmp   (R3)
-    endif
-    call this%workspace_%free_complex_tmp(C1)
-    call this%workspace_%free_real_tmp   (R1)
   end subroutine write_states
 
 end module equationbase_mod

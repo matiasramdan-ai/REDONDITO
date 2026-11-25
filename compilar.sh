@@ -3,7 +3,9 @@
 # SPECTER que se va convirtiendo en sphp (src/sphp/), el timer
 # (src/utils/), el manejo de memoria (src/memmgt/), las rutinas
 # pseudoespectrales (src/pseudo/), las condiciones de borde
-# (src/boundary/) y las pruebas (src/). LAPACK, para las matrices de
+# (src/boundary/), la entrada y salida (src/mpiio/), las clases del
+# solver (src/pdes/), los steppers (src/steppers/) y las pruebas
+# (src/). LAPACK, para las matrices de
 # boundary, sale de OpenBLAS. Los módulos y los objetos quedan en
 # build/ y los ejecutables en bin/.
 set -e
@@ -26,9 +28,15 @@ $FC -c ../src/utils/gtimer_mod.f90 $SP/fprecision_mod.F90 \
   ../src/memmgt/workspace.f90 ../src/pseudo/pseudospec_hd.f90 \
   ../src/memmgt/gstate_mod.f90
 $FC -I../src/boundary -c ../src/boundary/boundary_mod.f90
+$FC -c ../src/utils/gutils_mod.f90 ../src/mpiio/binary_mod.f90 \
+  ../src/mpiio/binary_io.f90 ../src/pdes/status_mod.f90 \
+  ../src/pdes/equation_base.f90 ../src/steppers/gstepper_base.f90 \
+  ../src/steppers/canuto_stepper.f90 ../src/steppers/stepper_factory.f90
 OBJ="gtimer_mod.o fprecision_mod.o sphp_mod.o fcgram_mod.o sphp_sca.o"
 OBJ="$OBJ sphp_vec.o gdevice_mod.o gmem_mod.o pseudospec_mod.o"
 OBJ="$OBJ workspace.o pseudospec_hd.o boundary_mod.o gstate_mod.o"
+OBJ="$OBJ gutils_mod.o binary_mod.o binary_io.o status_mod.o"
+OBJ="$OBJ equation_base.o gstepper_base.o canuto_stepper.o stepper_factory.o"
 # Una prueba por ejecutable
 for p in prueba_sphp prueba_vec prueba_z prueba_3d prueba_pseudo \
   prueba_boundary; do

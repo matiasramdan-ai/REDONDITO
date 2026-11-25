@@ -3,8 +3,9 @@
 # OpenMP offload, como build/build_amd.sh de SPECTER: sphp-gpu
 # (src/sphp-gpu/), el manejo del dispositivo y de la memoria
 # (src/memmgt/), el timer (src/utils/), las rutinas pseudoespectrales
-# (src/pseudo/), las condiciones de borde (src/boundary/) y la prueba
-# de la GPU contra la CPU (src/). Los módulos y los objetos quedan en
+# (src/pseudo/), las condiciones de borde (src/boundary/), la entrada
+# y salida (src/mpiio/), las clases del solver (src/pdes/), los
+# steppers (src/steppers/) y la prueba de la GPU contra la CPU (src/). Los módulos y los objetos quedan en
 # build/amd/ y el ejecutable en bin/amd/; corre solo en un nodo con
 # GPU. LAPACK sale de la OpenBLAS de gnu15, que está compilada con
 # gfortran: por eso se enlaza también libgfortran, y las dos con rpath
@@ -38,8 +39,14 @@ $FC -c ../../src/utils/gtimer_mod.f90 ../../src/memmgt/gdevice_mod.f90 \
   ../../src/memmgt/workspace.f90 ../../src/pseudo/pseudospec_hd.f90 \
   ../../src/memmgt/gstate_mod.f90
 $FC -I../../src/boundary -c ../../src/boundary/boundary_mod.f90
+$FC -c ../../src/utils/gutils_mod.f90 ../../src/mpiio/binary_mod.f90 \
+  ../../src/mpiio/binary_io.f90 ../../src/pdes/status_mod.f90 \
+  ../../src/pdes/equation_base.f90 ../../src/steppers/gstepper_base.f90 \
+  ../../src/steppers/canuto_stepper.f90 ../../src/steppers/stepper_factory.f90
 OBJ="gtimer_mod.o gdevice_mod.o fprecision_mod.o gfft_bindings.o"
 OBJ="$OBJ sphp_mod.o fcgram_mod.o sphp_sca.o sphp_vec.o gmem_mod.o"
 OBJ="$OBJ pseudospec_mod.o workspace.o pseudospec_hd.o boundary_mod.o"
 OBJ="$OBJ gstate_mod.o"
+OBJ="$OBJ gutils_mod.o binary_mod.o binary_io.o status_mod.o"
+OBJ="$OBJ equation_base.o gstepper_base.o canuto_stepper.o stepper_factory.o"
 $FC ../../src/prueba_gpu.f90 $OBJ $LIBS -o ../../bin/amd/prueba_gpu

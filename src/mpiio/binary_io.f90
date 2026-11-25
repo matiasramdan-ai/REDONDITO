@@ -229,7 +229,7 @@ if (myrank.eq.0) write(*,*)' io_read: read time:',GTGetTime(ihread)
       END SUBROUTINE io_write
 
 !*****************************************************************
-      SUBROUTINE io_initc(myrank,n,ista,iend,plan)
+      SUBROUTINE io_initc(myrank,n,lmsta,lmend,plan)
 !-----------------------------------------------------------------
 !
 ! Initializes variables for MPI I/O. Creates plans and MPI 
@@ -239,10 +239,10 @@ if (myrank.eq.0) write(*,*)' io_read: read time:',GTGetTime(ihread)
 ! Parameters
 !     myrank: the rank of the processor [IN]
 !     n     : the size of the dimensions of the input array [IN]
-!             For Fourier transforms of real fields, this should
-!             be a vector (nz,ny,nx/2+1)       
-!     ksta  : start value of the block in the third dimension [IN]
-!     kend  : end value of the block in the third dimension [IN]
+!             For the spectral coefficients in (lm,r) or (lm,kz)
+!             this should be a vector (nlm,nz)
+!     lmsta : start value of the block in the first dimension [IN]
+!     lmend : end value of the block in the first dimension [IN]
 !     plan  : contains the I/O plan [OUT]
 !-----------------------------------------------------------------
 
@@ -251,24 +251,22 @@ if (myrank.eq.0) write(*,*)' io_read: read time:',GTGetTime(ihread)
       USE iompi
       IMPLICIT NONE
 
-      INTEGER, INTENT(IN)   :: myrank,n(3)
-      INTEGER, INTENT(IN)   :: ista,iend
-      INTEGER, DIMENSION(3) :: subsizes,starts
+      INTEGER, INTENT(IN)   :: myrank,n(2)
+      INTEGER, INTENT(IN)   :: lmsta,lmend
+      INTEGER, DIMENSION(2) :: subsizes,starts
       TYPE(IOPLAN), INTENT(OUT) :: plan
 
-      plan%nz = n(1)
-      plan%ny = n(2)
-      plan%nx = n(3)
-      plan%ksta = ista    ! To use the same plan structure as the real plan
-      plan%kend = iend    ! To use the same plan structure as the real plan
+      plan%nx = n(1)
+      plan%ny = 1
+      plan%nz = n(2)
+      plan%ksta = lmsta    ! To use the same plan structure as the real plan
+      plan%kend = lmend    ! To use the same plan structure as the real plan
 
-      subsizes(1) = n(1)
+      subsizes(1) = lmend-lmsta+1
       subsizes(2) = n(2)
-      subsizes(3) = iend-ista+1
-      starts(1) = 0
+      starts(1) = lmsta-1
       starts(2) = 0
-      starts(3) = ista-1
-      CALL MPI_TYPE_CREATE_SUBARRAY(3,n,subsizes,starts, &
+      CALL MPI_TYPE_CREATE_SUBARRAY(2,n,subsizes,starts, &
            MPI_ORDER_FORTRAN,GC_COMPLEX,plan%iotype,ioerr)
       CALL MPI_TYPE_COMMIT(plan%iotype,ioerr)
 
@@ -299,10 +297,10 @@ if (myrank.eq.0) write(*,*)' io_read: read time:',GTGetTime(ihread)
       IMPLICIT NONE
       
       TYPE(IOPLAN), INTENT(IN)       :: plan
-      COMPLEX(KIND=GP), INTENT(OUT) :: var(plan%nz,plan%ny,plan%ksta:plan%kend)
+      COMPLEX(KIND=GP), INTENT(OUT)  :: var(plan%ksta:plan%kend,plan%nz)
       INTEGER, INTENT(IN)            :: unit
       TYPE(MPI_File)                 :: fh
-      CHARACTER(len=100), INTENT(IN) :: dir
+      CHARACTER(len=*), INTENT(IN)   :: dir
       CHARACTER(len=*), INTENT(IN)   :: nmb
       CHARACTER(len=*), INTENT(IN)   :: fname
 
@@ -348,7 +346,7 @@ if (myrank.eq.0) write(*,*)' io_read: read time:',GTGetTime(ihread)
       IMPLICIT NONE
 
       TYPE(IOPLAN), INTENT(IN)       :: plan
-      REAL(KIND=GP), INTENT(INOUT)   :: var(plan%nz,plan%ny,plan%ksta:plan%kend)
+      COMPLEX(KIND=GP), INTENT(INOUT) :: var(plan%ksta:plan%kend,plan%nz)
       INTEGER, INTENT(IN)            :: unit
       TYPE(MPI_File)                 :: fh
       CHARACTER(len=*), INTENT(IN)   :: dir
