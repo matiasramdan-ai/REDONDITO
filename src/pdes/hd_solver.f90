@@ -1,18 +1,25 @@
 ! =====================================================================
 ! NAME       : hd_solver.f90
-! DESCRIPTION: Forms class for incompressible HD solver, computing:
+! DESCRIPTION: Solver HD incompresible en la cáscara rint < r < rext,
+!              con la velocidad en los potenciales de MagIC,
+!              u = curl curl (W e_r) + curl (Z e_r). Por ahora solo
+!              la parte lineal:
 !
-!              dv/dt + (v.Grad) v = - Grad p + nu Del^2 v + f
+!              dZ/dt   = nu D_l Z
+!              dphi/dt = nu D_l phi ,   phi = D_l W
+!
+!              con D_l = d^2/dr^2 - l(l+1)/r^2. Al final de cada
+!              etapa, v_imposebc impone el no deslizamiento y deja W
+!              en pol_.
 !
 !              State ordering is:
-!                vx, vy, vz
+!                Z, phi
 !
 !              State sector ids are:
-!                VELOCITY (VELOCITY+1, VELOCITY+2)
+!                VELOCITY (VELOCITY+1)
 !
 ! SPECTER version of GHOST's hd_solver.f90 (new_paradigm branch),
-! with the boundary conditions and the pressure projection of the
-! HD solver of SPECTER (M. Fontana).
+! llevada a la cáscara.
 !
 ! INPUT FILE : looks for a "&HD" namelist with:
 !              fidir   : changes class binary input  dir (default: idir)
@@ -21,12 +28,8 @@
 !              nu      : fluid kinematic viscosity
 !
 !              and a "&velbound" namelist with:
-!              vbcista : boundary condition in the i direction at the
-!                        start of the domain ('periodic' or 'noslip')
-!              vbciend : boundary condition in the i direction at the
-!                        end of the domain
-!              vizsta  : boundary velocity at z=0 in the i direction
-!              vizend  : boundary velocity at z=Lz in the i direction
+!              vbcint  : condición de borde en r = rint ('noslip')
+!              vbcext  : condición de borde en r = rext ('noslip')
 !
 ! DATE       : 11/30/25 (DLR)
 ! =====================================================================
@@ -50,17 +53,15 @@ module hd_mod
     logical           :: binit_  = .false. ! is initialized?
     type (NHTraits)   :: traits_
     type  (BCPLAN)    :: vplanbc_          ! velocity boundary plan
-    real (kind=GP)    :: vzsta_(2)         ! wall velocity at z=0
-    real (kind=GP)    :: vzend_(2)         ! wall velocity at z=Lz
-    complex(kind=GP), allocatable, dimension(:,:,:) :: pr_ ! pressure p'=p*dt
+    complex(kind=GP), allocatable, dimension(:,:) :: pol_ ! W, en (lm,r)
   CONTAINS
     procedure, public :: init          =>          init_impl ! init method
     procedure, public :: dudt          =>          dudt_impl ! RHS method
     procedure, public :: end_stage     =>     end_stage_impl ! RK stage correction
     procedure, public :: global        =>        global_impl ! Writes global qtys
     procedure, public :: write_states  =>  write_states_impl ! Binary output
-    procedure, public :: sync_device   =>   sync_device_impl ! pr_ to the device
-    procedure, public :: sync_host     =>     sync_host_impl ! pr_ to the host
+    procedure, public :: sync_device   =>   sync_device_impl ! pol_ to the device
+    procedure, public :: sync_host     =>     sync_host_impl ! pol_ to the host
     procedure, public :: state_size    =>    state_size_impl ! state size
     procedure, public :: get_sstate    =>    get_sstate_impl ! get state name list
     procedure, public :: Solver_ctor   =>      HDSolver_ctor ! constructor
@@ -76,7 +77,7 @@ CONTAINS
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !! Subroutine to initialize the solver
   !! Reads the &HD and &velbound namelists, sets up the boundary
-  !! conditions and the pressure, and sets sector indices
+  !! conditions and W, and sets sector indices
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine init_impl(this)
     use commtypes
@@ -85,16 +86,14 @@ CONTAINS
     class  (HDSolver), intent (inout) :: this
 
     ! Temporary data to read from namelists:
-    character(len=15)  :: vbcxsta,vbcxend,vbcysta,vbcyend,vbczsta,vbczend
-    real  (kind=GP)    :: vxzsta,vxzend,vyzsta,vyzend
+    character(len=15)  :: vbcint,vbcext
     real  (kind=GP)    :: nu
     character(len=128) :: fidir,fodir,todir
     integer            :: ierr
 
     ! Required namelists:
     namelist / HD       / fidir,fodir,todir,nu
-    namelist / velbound / vbcxsta,vbcxend,vbcysta,vbcyend,vbczsta,vbczend
-    namelist / velbound / vxzsta,vxzend,vyzsta,vyzend
+    namelist / velbound / vbcint,vbcext
 
     call MPI_COMM_SIZE(MPI_COMM_WORLD,this%nprocs_,ierr)
     call MPI_COMM_RANK(MPI_COMM_WORLD,this%myrank_,ierr)
@@ -115,59 +114,28 @@ CONTAINS
     call MPI_BCAST(nu   ,1  ,GC_REAL      ,0,MPI_COMM_WORLD,ierr)
     this%traits_%nu = nu
 
-    ! Boundary conditions for the velocity field
-    vbcxsta = ""; vbcxend = ""
-    vbcysta = ""; vbcyend = ""
-    vbczsta = ""; vbczend = ""
-    vxzsta = .0_GP; vxzend = .0_GP
-    vyzsta = .0_GP; vyzend = .0_GP
+    ! Boundary conditions for the velocity field, en rint y rext
+    vbcint = ""; vbcext = ""
     if ( this%myrank_ .eq. 0 ) then
       open(1,file=this%infile_,status='unknown',form="formatted")
       read(1,NML=velbound)
       close(1)
     endif
-    call MPI_BCAST(vbcxsta,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vbcxend,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vbcysta,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vbcyend,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vbczsta,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vbczend,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vxzsta,1,GC_REAL,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vxzend,1,GC_REAL,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vyzsta,1,GC_REAL,0,MPI_COMM_WORLD,ierr)
-    call MPI_BCAST(vyzend,1,GC_REAL,0,MPI_COMM_WORLD,ierr)
+    call MPI_BCAST(vbcint,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
+    call MPI_BCAST(vbcext,15,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
+    call setup_bc(this%vplanbc_,planfc,(/ vbcint,vbcext /),'v')
 
-    ! Periodic directions get periodic boundary conditions
-    if ( Cx .eq. 0 ) then
-      vbcxsta = "periodic"
-      vbcxend = "periodic"
-    endif
-    if ( Cy .eq. 0 ) then
-      vbcysta = "periodic"
-      vbcyend = "periodic"
-    endif
-    if ( Cz .eq. 0 ) then
-      vbczsta = "periodic"
-      vbczend = "periodic"
-    endif
-    call setup_bc(this%vplanbc_,planfc, &
-         (/ vbcxsta,vbcxend,vbcysta,vbcyend,vbczsta,vbczend /),'v')
-    this%vzsta_ = (/ vxzsta, vyzsta /)
-    this%vzend_ = (/ vxzend, vyzend /)
-
-    ! Pressure
-    call galloc(this%pr_, nz, ny, ista, iend)
+    ! Potencial poloidal W, que llena end_stage
+    call galloc(this%pol_, lmsta, lmend, nz)
+    this%pol_ = 0.0_GP
 
     ! Set I/O from inputfile data:
     this%idir_  = fidir ! If present in &HD, replaces the class default idir
     this%odir_  = fodir ! If present in &HD, replaces the class default odir
     this%todir_ = todir ! If present in &HD, replaces the class default todir
 
-    ! Initial pressure
-    call init_pressure(this)
-
     this%nd_      = 3                        ! 3d
-    this%nc_      = this%nd_                 ! # field components
+    this%nc_      = 2                        ! # state members (Z, phi)
     this%VELOCITY = 1                        ! start of vel sector
 
     allocate(this%sstate_(this%state_size()))
@@ -181,10 +149,12 @@ CONTAINS
   ! ===================================================================
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Function to compute RHS without the pressure (see end_stage)
+  !! Function to compute RHS. Por ahora solo la parte lineal,
+  !! nu D_l Z y nu D_l phi, más el forzado; las condiciones de
+  !! borde se imponen en end_stage
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine dudt_impl(this, time, uin, uf, dt, dudt)
-    use grid
+    use grid, only: nz
     use mpivars
     use gdevice, only: gdev_active
     implicit none
@@ -193,11 +163,11 @@ CONTAINS
     real   (kind=GP), intent   (in)             :: time, dt
     type(GStateComp), intent(inout), target     :: uin(:),uf(:)
     type(GStateComp), intent(inout), target     :: dudt(:)
-    complex(kind=GP), pointer, dimension(:,:,:) :: fx,fy,fz,vx,vy,vz
-    complex(kind=GP), pointer, dimension(:,:,:) :: dx,dy,dz
-    complex(kind=GP), pointer, dimension(:,:,:) :: C1,C2,C3,C4,C5,C6
+    complex(kind=GP), pointer, dimension(:,:)   :: tor,phi,ftor,fphi
+    complex(kind=GP), pointer, dimension(:,:)   :: dtor,dphi
+    complex(kind=GP), pointer, dimension(:,:)   :: C1,C2
     real   (kind=GP)                            :: nu
-    integer                                     :: i,j,k
+    integer                                     :: k,lm
     logical                                     :: bret
 
     if ( .not. this%binit_ ) then
@@ -206,75 +176,50 @@ CONTAINS
 
     nu = this%traits_%nu
 
+    tor  => uin (this%VELOCITY  )%ccomp
+    phi  => uin (this%VELOCITY+1)%ccomp
+    ftor => uf  (this%VELOCITY  )%ccomp
+    fphi => uf  (this%VELOCITY+1)%ccomp
+    dtor => dudt(this%VELOCITY  )%ccomp
+    dphi => dudt(this%VELOCITY+1)%ccomp
+
+    ! D_l de Z y de phi, en (lm,r). En temporarios, porque el
+    ! stepper pasa el mismo arreglo como uin y como dudt
     call this%workspace_%get_complex_tmp(C1,bret)
     call this%workspace_%get_complex_tmp(C2,bret)
-    call this%workspace_%get_complex_tmp(C3,bret)
-    call this%workspace_%get_complex_tmp(C4,bret)
-    call this%workspace_%get_complex_tmp(C5,bret)
-    call this%workspace_%get_complex_tmp(C6,bret)
-
-    vx => uin (this%VELOCITY  )%ccomp
-    vy => uin (this%VELOCITY+1)%ccomp
-    vz => uin (this%VELOCITY+2)%ccomp
-    fx => uf  (this%VELOCITY  )%ccomp
-    fy => uf  (this%VELOCITY+1)%ccomp
-    fz => uf  (this%VELOCITY+2)%ccomp
-    dx => dudt(this%VELOCITY  )%ccomp
-    dy => dudt(this%VELOCITY+1)%ccomp
-    dz => dudt(this%VELOCITY+2)%ccomp
-
-    ! Non-linear term
-    call gradre(vx,vy,vz,C4,C5,C6)
-
-    ! Dealias non-linear
-    call fc_filter(C4)
-    call fc_filter(C5)
-    call fc_filter(C6)
-
-    ! Laplacian
-    call laplak(vx,C1)
-    call laplak(vy,C2)
-    call laplak(vz,C3)
+    call dlr(tor,C1)
+    call dlr(phi,C2)
 
 #if defined(GHOST_GPU)
-!$omp target teams distribute parallel do collapse(3) if(target: gdev_active)
+!$omp target teams distribute parallel do collapse(2) if(target: gdev_active)
 #else
-!$omp parallel do collapse(2) private (k)
+!$omp parallel do private (lm)
 #endif
-    do i = ista,iend
-       do j = 1,ny
-          do k = 1,nz
-             dx(k,j,i) = nu*C1(k,j,i)-C4(k,j,i)+fx(k,j,i)
-             dy(k,j,i) = nu*C2(k,j,i)-C5(k,j,i)+fy(k,j,i)
-             dz(k,j,i) = nu*C3(k,j,i)-C6(k,j,i)+fz(k,j,i)
-          end do
+    do k = 1,nz
+       do lm = lmsta,lmend
+          dtor(lm,k) = nu*C1(lm,k)+ftor(lm,k)
+          dphi(lm,k) = nu*C2(lm,k)+fphi(lm,k)
        end do
     end do
 
     call this%workspace_%free_complex_tmp(C1)
     call this%workspace_%free_complex_tmp(C2)
-    call this%workspace_%free_complex_tmp(C3)
-    call this%workspace_%free_complex_tmp(C4)
-    call this%workspace_%free_complex_tmp(C5)
-    call this%workspace_%free_complex_tmp(C6)
   end subroutine dudt_impl
 
-
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Apply boundary conditions and project onto solenoidal space
+  !! Al final de cada etapa: Z = 0 en las paredes, W a partir
+  !! de phi con W = dW/dr = 0 (queda en pol_), y phi
+  !! recalculado como D_l W
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine end_stage_impl(this, uout, o, norder)
-    use fft
     implicit none
 
     class (HDSolver), intent(inout)             :: this
     type(GStateComp), intent(inout), target     :: uout(:)
     integer         , intent   (in)             :: o, norder
 
-    call v_imposebc_and_project(this%vplanbc_,planfc,               &
-             uout(this%VELOCITY)%ccomp,uout(this%VELOCITY+1)%ccomp, &
-             uout(this%VELOCITY+2)%ccomp,this%pr_,rki=o,rko=norder, &
-             v_zsta=this%vzsta_,v_zend=this%vzend_)
+    call v_imposebc(uout(this%VELOCITY)%ccomp,uout(this%VELOCITY+1)%ccomp, &
+             this%pol_)
   end subroutine end_stage_impl
 
 
@@ -283,129 +228,57 @@ CONTAINS
   ! ===================================================================
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Function to compute and write global quantities
+  !! Function to compute and write global quantities. Por
+  !! ahora no calcula nada: los diagnósticos en la cáscara
+  !! quedan para después (DISENO.md, Postergado)
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine global_impl(this, uin, uf, t)
-    use status
-    use fft
-    class (HDSolver), intent(in)                :: this
-    type(GStateComp), intent(in), target        :: uin(:), uf(:)
-    integer         , intent(in)                :: t
-    complex(kind=GP), pointer, dimension(:,:,:) :: fx,fy,fz,vx,vy,vz
-
-    vx => uin(this%VELOCITY  )%ccomp
-    vy => uin(this%VELOCITY+1)%ccomp
-    vz => uin(this%VELOCITY+2)%ccomp
-    fx => uf (this%VELOCITY  )%ccomp
-    fy => uf (this%VELOCITY+1)%ccomp
-    fz => uf (this%VELOCITY+2)%ccomp
-
-    ! Save energy, enstrophy and bulk injection rate
-    call hdcheck(vx,vy,vz,fx,fy,fz,t,dt,1)
-
-    ! Print diagnostic quantities
-    call vdiagnostic(this%vplanbc_,planfc,vx,vy,vz,t,dt)
+    class (HDSolver), intent(in)         :: this
+    type(GStateComp), intent(in), target :: uin(:), uf(:)
+    integer         , intent(in)         :: t
+    return
   end subroutine global_impl
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Writes the states, the vorticity and the pressure
+  !! Writes the states (Z, phi) in spectral space. La velocidad
+  !! y la vorticidad en el espacio físico, más adelante
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine write_states_impl(this, uin, planio)
-    use grid
     use iovar
-    use status
-    use filefmt
-    use fft
-    use commtypes
     implicit none
 
-    class   (HDSolver), intent   (in)             :: this
-    type  (GStateComp), intent(inout)             :: uin(:)
-    type      (ioplan), intent   (in)             :: planio
-    complex  (kind=GP), pointer, dimension(:,:,:) :: C1
-    real     (kind=GP), pointer, dimension(:,:,:) :: R1
-    real     (kind=GP)                            :: rmp
-    integer                                       :: i,j,k
-    logical                                       :: bret
+    class   (HDSolver), intent   (in) :: this
+    type  (GStateComp), intent(inout) :: uin(:)
+    type      (ioplan), intent   (in) :: planio
 
     call write_states(this, uin, planio)
-    call this%workspace_%get_complex_tmp(C1,bret)
-    call this%workspace_%get_real_tmp   (R1,bret)
-    rmp = 1.0_GP/(real(nx,kind=GP)*real(ny,kind=GP)*dt)
-!$omp parallel do collapse(2) private (k)
-    do i = ista,iend
-       do j = 1,ny
-          do concurrent (k=1:nz)
-            C1(k,j,i) = this%pr_(k,j,i)*rmp
-          end do
-       end do
-    end do
-    call fftp2d_complex_to_real_xy(planfc,C1,R1,MPI_COMM_WORLD)
-    call io_write(1,this%odir_,'pr',ext,planio,R1)
-    call this%workspace_%free_complex_tmp(C1)
-    call this%workspace_%free_real_tmp   (R1)
   end subroutine write_states_impl
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Copies the pressure to the device
+  !! Copies W to the device
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine sync_device_impl(this)
     use gmem
     class (HDSolver), intent(inout) :: this
-    call gupdate_to(this%pr_)
+    call gupdate_to(this%pol_)
   end subroutine sync_device_impl
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Copies the pressure to the host
+  !! Copies W to the host
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine sync_host_impl(this)
     use gmem
     class (HDSolver), intent(inout) :: this
-    call gupdate_from(this%pr_)
+    call gupdate_from(this%pol_)
   end subroutine sync_host_impl
 
 
   ! ===================================================================
   ! Solver specific methods
   ! ===================================================================
-
-  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Initial pressure: zero if stat=0, read from file otherwise
-  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  subroutine init_pressure(this)
-    use grid
-    use iovar
-    use status
-    use filefmt
-    use fft
-    use commtypes
-    implicit none
-
-    class (HDSolver), intent(inout)             :: this
-    real   (kind=GP), pointer, dimension(:,:,:) :: R1
-    integer                                     :: i,j,k
-    logical                                     :: bret
-
-    this%pr_ = 0.0_GP
-    if ( stat .eq. 0 ) return
-    call this%workspace_%get_real_tmp(R1,bret)
-    WRITE(ext, fmtext) stat
-    call io_read(1,this%idir_,'pr',ext,this%planio_,R1)
-    call fftp2d_real_to_complex_xy(planfc,R1,this%pr_,MPI_COMM_WORLD)
-!$omp parallel do collapse(2) private (k)
-    do i = ista,iend
-       do j = 1,ny
-          do concurrent (k=1:nz-Cz)
-             this%pr_(k,j,i) = this%pr_(k,j,i)*dt   ! p -> p'
-          end do
-       end do
-    end do
-    call this%workspace_%free_real_tmp(R1)
-  end subroutine init_pressure
-
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !! Constructor
@@ -432,7 +305,7 @@ CONTAINS
     if (associated(this%workspace_)) nullify(this%workspace_)
     if (associated(this%planio_))    nullify(this%planio_)
     if (allocated(this%sstate_))     deallocate(this%sstate_)
-    if (allocated(this%pr_))         call gfree(this%pr_)
+    if (allocated(this%pol_))        call gfree(this%pol_)
   end subroutine HDSolver_dtor
 
 
@@ -442,12 +315,8 @@ CONTAINS
   subroutine get_sstate_impl(this, sstate)
     class  (HDSolver), intent   (in) :: this
     character (len=8), intent(inout) :: sstate(:)
-    character(len=1)                 :: comp(3)
-    integer                          :: j
-    comp = ['x', 'y', 'z']
-    do j = this%VELOCITY,this%VELOCITY+this%nc_-1
-       sstate(j) = 'v' // comp(j-this%VELOCITY+1)
-    enddo
+    sstate(this%VELOCITY  ) = 'Z'
+    sstate(this%VELOCITY+1) = 'phi'
   end subroutine get_sstate_impl
 
 
@@ -457,7 +326,7 @@ CONTAINS
   PURE function state_size_impl(this) result(num)
     class(HDSolver), intent(in) :: this
     integer                     :: num
-    num = this%nc_               ! # vel. components
+    num = this%nc_               ! # state members (Z, phi)
   end function state_size_impl
 
 end module hd_mod

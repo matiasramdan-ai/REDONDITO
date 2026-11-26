@@ -42,11 +42,13 @@ $FC -I../../src/boundary -c ../../src/boundary/boundary_mod.f90
 $FC -c ../../src/utils/gutils_mod.f90 ../../src/mpiio/binary_mod.f90 \
   ../../src/mpiio/binary_io.f90 ../../src/pdes/status_mod.f90 \
   ../../src/pdes/equation_base.f90 ../../src/steppers/gstepper_base.f90 \
-  ../../src/steppers/canuto_stepper.f90 ../../src/steppers/stepper_factory.f90
+  ../../src/steppers/canuto_stepper.f90 ../../src/steppers/stepper_factory.f90 \
+  ../../src/pdes/hd_solver.f90 ../../src/pdes/equation_factory.f90
 OBJ="gtimer_mod.o gdevice_mod.o fprecision_mod.o gfft_bindings.o"
 OBJ="$OBJ sphp_mod.o fcgram_mod.o sphp_sca.o sphp_vec.o gmem_mod.o"
 OBJ="$OBJ pseudospec_mod.o workspace.o pseudospec_hd.o boundary_mod.o"
 OBJ="$OBJ gstate_mod.o"
 OBJ="$OBJ gutils_mod.o binary_mod.o binary_io.o status_mod.o"
 OBJ="$OBJ equation_base.o gstepper_base.o canuto_stepper.o stepper_factory.o"
+OBJ="$OBJ hd_solver.o equation_factory.o"
 $FC ../../src/prueba_gpu.f90 $OBJ $LIBS -o ../../bin/amd/prueba_gpu
