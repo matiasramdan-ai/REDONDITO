@@ -55,10 +55,6 @@ CONTAINS
         allocate( icNull_v      :: new_object(i)%ic )
       case ('cbnoise_v')
         allocate( icCbnoise_v   :: new_object(i)%ic )
-      case ('couette_v')
-        allocate( icCouette_v   :: new_object(i)%ic )
-      case ('poiseuille_v')
-        allocate( icPoiseuille_v :: new_object(i)%ic )
       case default
         stop 'Unknown initial conditions'
       end select

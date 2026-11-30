@@ -35,6 +35,10 @@
 !
 ! Unidimensional grids
       REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: theta,phi,z
+!
+! Weights of the averages in z (the radius)
+      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: zwgt
+
       SAVE
     CONTAINS
 !-----------------------------------------------------------------
@@ -165,6 +169,7 @@
       CALL galloc( kz, nz )
       CALL galloc( ell, nlm )
       CALL galloc( emm, nlm )
+      ALLOCATE( zwgt(nz-Cz) )
 
 ! Construct grids
 ! Los nodos de Gauss en theta y el (l,m) de cada índice lm salen de
@@ -192,9 +197,12 @@
         phi(j) = rmp*(j-1)
       ENDDO
 
-      ! Non-periodic in z
+      ! Non-periodic in z (trapezoid rule for the averages, G. Marchetti)
       rmp = (rext-rint)/(nz-Cz-1)
       Dkz = 2.0_GP*pi/(rmp*nz)
+      zwgt = 1.0_GP/real(nz-Cz-1,kind=GP)
+      zwgt(1) = zwgt(1)/2
+      zwgt(nz-Cz) = zwgt(nz-Cz)/2
       DO k=1,nz
         z(k) = rint+rmp*(k-1)
       ENDDO

@@ -495,3 +495,105 @@
       END DO
       RETURN
       END SUBROUTINE copy
+
+!*****************************************************************
+      SUBROUTINE energy(pol,tor,d)
+!-----------------------------------------------------------------
+!
+! Energía media del campo u = curl curl (W e_r) + curl (Z e_r) en la
+! cáscara, <|u|^2> (sin el 1/2, como SPECTER):
+!   d = 1/V int sum_lm C_m l(l+1) [l(l+1)|W|^2/r^2 + |dW/dr|^2
+!       + |Z|^2] dr ,
+! con C_m = 1 si m = 0 y 2 si m > 0 (armónicos ortonormales de
+! SHTns, que guarda solo m >= 0), V = 4 pi (rext^3-rint^3)/3 y la
+! integral en r con la regla del trapecio (zwgt). Usa un temporario
+! complejo del pool. The output is only valid in the first node.
+!
+! Parameters
+!     pol: input matrix with W, in (lm,r)
+!     tor: input matrix with Z, in (lm,r)
+!     d  : at the output contains the energy
+!-----------------------------------------------------------------
+
+      USE fprecision
+      USE commtypes
+      USE mpivars
+      USE grid
+      USE kes
+      USE var
+      USE class_GWorkspace3D, ONLY: gws
+      IMPLICIT NONE
+
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nz) :: pol,tor
+      DOUBLE PRECISION, INTENT(OUT) :: d
+      COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1
+      DOUBLE PRECISION  :: dloc
+      REAL(KIND=GP)     :: tmp,cm,ll
+      INTEGER           :: k,lm
+      LOGICAL           :: bret
+
+      CALL gws%get_complex_tmp(c1,bret)
+      CALL derivr(pol,c1,1,'r')
+      ! (rext-rint)/V, para pasar de los pesos del promedio en r a
+      ! la integral dividida por el volumen
+      tmp = 3*(z(nz-Cz)-z(1))/(4*pi*(z(nz-Cz)**3-z(1)**3))
+      dloc = 0.0D0
+!$omp parallel do private (lm,cm,ll) reduction(+:dloc)
+      DO k = 1,nz-Cz
+         DO lm = lmsta,lmend
+            cm = 2.0_GP
+            IF (emm(lm).eq.0) cm = 1.0_GP
+            ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
+            dloc = dloc+cm*ll*(ll*(REAL(pol(lm,k))**2+          &
+                   AIMAG(pol(lm,k))**2)/z(k)**2+REAL(c1(lm,k))**2+ &
+                   AIMAG(c1(lm,k))**2+REAL(tor(lm,k))**2+         &
+                   AIMAG(tor(lm,k))**2)*zwgt(k)*tmp
+         END DO
+      END DO
+      CALL gws%free_complex_tmp(c1)
+      CALL MPI_REDUCE(dloc,d,1,MPI_DOUBLE_PRECISION,MPI_SUM,0, &
+                      MPI_COMM_WORLD,ierr)
+
+      RETURN
+      END SUBROUTINE energy
+
+!*****************************************************************
+      SUBROUTINE normvec(pol,tor,d)
+!-----------------------------------------------------------------
+!
+! Normaliza el campo u = curl curl (W e_r) + curl (Z e_r):
+! multiplica W y Z por el mismo factor para que <|u|^2> (energy)
+! valga d.
+!
+! Parameters
+!     pol: input/output matrix with W, in (lm,r)
+!     tor: input/output matrix with Z, in (lm,r)
+!     d  : input specifying the desired value of <|u|^2>
+!-----------------------------------------------------------------
+
+      USE fprecision
+      USE commtypes
+      USE mpivars
+      USE grid
+      IMPLICIT NONE
+
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: pol,tor
+      REAL(KIND=GP), INTENT(IN) :: d
+      DOUBLE PRECISION  :: tmp
+      REAL(KIND=GP)     :: rmp
+      INTEGER :: k,lm
+
+      CALL energy(pol,tor,tmp)
+      CALL MPI_BCAST(tmp,1,MPI_DOUBLE_PRECISION,0,MPI_COMM_WORLD,ierr)
+      rmp = sqrt(d/tmp)
+
+!$omp parallel do private (lm)
+      DO k = 1,nz
+         DO lm = lmsta,lmend
+            pol(lm,k) = pol(lm,k)*rmp
+            tor(lm,k) = tor(lm,k)*rmp
+         END DO
+      END DO
+
+      RETURN
+      END SUBROUTINE normvec
