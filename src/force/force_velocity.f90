@@ -9,13 +9,17 @@
 !
 ! Forces avaliable:
 !   null_fv    : Null forcing of the velocity field
-!   uniform_fv : Uniform forcing along x (mean pressure gradient)
+!   cbnoise_fv : Incompressible noise that satisfies no-slip
 !
 ! Update methods available:
 !   constant_fv: Constant forcing (no method)
+!   shuffle_fv : Slowly evolving random phases
 !
 ! SPECTER version of GHOST's force_velocity.f90 (new_paradigm branch).
-! uniform_fv is the forcing of initialfv.f90 of SPECTER (M. Fontana).
+! cbnoise_fv with shuffle_fv is the time dependent forcing of SPECTER
+! by G. Marchetti. REDONDITO: the forcing state is (F_Z, D_l F_W), the
+! forcing of the equations of Z and phi for a solenoidal force
+! f = curl curl (F_W e_r) + curl (F_Z e_r), in (lm,r).
 !
 ! DATE       : 01/18/26 (PDM)
 ! =====================================================================
@@ -30,14 +34,25 @@ module force_velocity
     contains
       procedure :: init_GForce => init_nullfv
   end type forceNull_fv
-  type, extends(forceBase) :: forceUniform_fv
+  type, extends(forceBase) :: forceCbnoise_fv
     contains
-      procedure :: init_GForce => init_uniformfv
-  end type forceUniform_fv
+      procedure :: init_GForce => init_cbnoisefv
+  end type forceCbnoise_fv
 ! type, extends(forceBase) :: forceUserdef_fv
 !   contains
 !     procedure :: init_GForce => init_userdefv
 ! end type forceUserdef_fv
+
+  ! ================= Update methods supported =======================
+  type, extends(forceUpdt) :: shuffleupdt_fv
+    contains
+      procedure :: update_GForce => update_shufflefv
+      procedure :: blend_GForce  => blend_shufflefv
+  end type shuffleupdt_fv
+! type, extends(forceUpdt) :: userupdt_fv
+!   contains
+!     procedure :: update_GForce => update_userupdtfv
+! end type userupdt_fv
 
 CONTAINS
 
@@ -58,18 +73,15 @@ CONTAINS
     class(forceNull_fv), intent   (in) :: this
     class(EquationBase), intent(inout) :: solver
     type   (GStateComp), intent(inout) :: state(:)
-    integer                            :: i,j,k
+    integer                            :: lm,k
 
     select type (solver)
     class is (VelocityBase)
-!$omp parallel do collapse(2) private (k)
-      DO i = ista,iend
-         DO j = 1,ny
-            DO CONCURRENT (k=1:nz)
-              state(solver%VELOCITY  )%ccomp(k,j,i) = 0.0_GP
-              state(solver%VELOCITY+1)%ccomp(k,j,i) = 0.0_GP
-              state(solver%VELOCITY+2)%ccomp(k,j,i) = 0.0_GP
-            END DO
+!$omp parallel do private (lm)
+      DO k = 1,nz
+         DO lm = lmsta,lmend
+            state(solver%VELOCITY  )%ccomp(lm,k) = 0.0_GP
+            state(solver%VELOCITY+1)%ccomp(lm,k) = 0.0_GP
          END DO
       END DO
     class default
@@ -79,51 +91,251 @@ CONTAINS
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Uniform forcing along x (mean pressure gradient)
+  !! Forzado de ruido incompresible que cumple el no deslizamiento
+  !! en las dos paredes, como la condición inicial cbnoise_v: F_W
+  !! con las funciones de Chandrasekhar-Reid en
+  !! x = (r-rint)/d - 1/2, d = rext-rint (W = dW/dr = 0 en las
+  !! paredes), y F_Z con sin(n pi (r-rint)/d). Amplitudes al
+  !! azar que decaen como F_W ~ k^-3 y F_Z ~ k^-2, con
+  !! k^2 = l(l+1)/rm^2 + (lambda_n/d)^2 y rm el radio medio. Con
+  !! m = 0 el coeficiente es real, y l = 0 queda afuera. Los números
+  !! al azar se sacan para todos los lm en todas las tareas, así el
+  !! ruido no depende de la cantidad de tareas. Se normaliza a
+  !! <|f|^2> = f0 (normvec), y el estado del forzado es
+  !! (F_Z, D_l F_W).
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !   f0: amplitude of the forcing
-  subroutine init_uniformfv(this,solver,state)
+  !   f0    : energy of the forcing, <|f|^2> (see normvec)
+  !   ldn   : minimum degree l
+  !   lup   : maximum degree l
+  !   nmin  : minimum Chandrasekhar-Reid harmonic
+  !   nmax  : maximum Chandrasekhar-Reid harmonic
+  subroutine init_cbnoisefv(this,solver,state)
     use gstate_mod
     use hd_mod
     use grid
+    use kes
+    use var
+    use status
+    use random
     use mpivars
     use commtypes
     implicit none
 
-    class(forceUniform_fv), intent   (in) :: this
-    class(EquationBase)   , intent(inout) :: solver
-    type   (GStateComp)   , intent(inout) :: state(:)
-    real   (kind=GP)                      :: f0
-    integer                               :: i,j,k
+    class(forceCbnoise_fv), intent  (in)      :: this
+    class(EquationBase), intent(inout)        :: solver
+    type   (GStateComp), intent(inout)        :: state(:)
+    complex(kind=GP), pointer, dimension(:,:) :: C1
+    complex(kind=GP)                          :: aw,az
+    real   (kind=GP)                          :: f0
+    real   (kind=GP)                          :: rm1,rmp,rmq,ll,d,rm,x
+    real   (kind=GP)                          :: rcr(8)
+    integer                                   :: ldn,lup,nmin,nmax
+    integer                                   :: k,kk,lm
+    logical                                   :: bret
 
-    namelist/ uniform_fv / f0
+    namelist/ cbnoise_fv / f0,ldn,lup,nmin,nmax
+
+    call solver%workspace_%get_complex_tmp(C1,bret)
+
     select type (solver)
     class is (VelocityBase)
+
     ! Read parameters from a namelist in the input file
     if ( myrank .eq. 0 ) then
       open(1,file=solver%infile_,status='unknown',form="formatted")
-      read(1,NML=uniform_fv)
+      read(1,NML=cbnoise_fv)
       close(1)
     endif
-    call mpi_bcast(f0,1,GC_REAL,0,MPI_COMM_WORLD,ierr)
-!$omp parallel do collapse(2) private (k)
-      DO i = ista,iend
-         DO j = 1,ny
-            DO CONCURRENT (k=1:nz)
-              state(solver%VELOCITY  )%ccomp(k,j,i) = 0.0_GP
-              state(solver%VELOCITY+1)%ccomp(k,j,i) = 0.0_GP
-              state(solver%VELOCITY+2)%ccomp(k,j,i) = 0.0_GP
-            END DO
-         END DO
-      END DO
-    ! The (0,0,0) mode is in the task with ista = 1
-    if ( ista .eq. 1 ) then
-      state(solver%VELOCITY)%ccomp(1,1,1) = &
-           f0*real(nx,kind=GP)*real(ny,kind=GP)*real(nz,kind=GP)
-    endif
+    call mpi_bcast(f0    ,1,GC_REAL    ,0,MPI_COMM_WORLD,ierr)
+    call mpi_bcast(ldn   ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+    call mpi_bcast(lup   ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+    call mpi_bcast(nmin  ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+    call mpi_bcast(nmax  ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+
+    ! CR "wavenumbers"
+    rcr = (/  4.73004074_GP,  7.85320462_GP, 10.99560784_GP, &
+             14.13716549_GP, 17.27875966_GP, 20.42035225_GP, &
+             23.56194490_GP, 26.70353756_GP /)
+    d  = z(nz-Cz)-z(1)
+    rm = (z(nz-Cz)+z(1))/2
+
+    ! F_W in C1, F_Z in the state
+    C1 = 0.0_GP
+    state(solver%VELOCITY)%ccomp = 0.0_GP
+    DO kk = nmin,nmax
+    IF ( kk .le. 8 ) THEN
+       rm1 = rcr(kk)
+    ELSE
+       rm1 = (kk+0.5_GP)*pi
+    ENDIF
+    DO lm = 1,nlm
+       IF ((ell(lm).lt.ldn).OR.(ell(lm).gt.lup).OR.(ell(lm).eq.0)) CYCLE
+       ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
+       ! W: phase and amplitude
+       rmp = 2*pi*randu(seed)
+       rmq = randu(seed)/sqrt(ll/rm**2+(rm1/d)**2)**3
+       aw = rmq*(COS(rmp)+im*SIN(rmp))
+       ! Z: phase and amplitude
+       rmp = 2*pi*randu(seed)
+       rmq = randu(seed)/(ll/rm**2+(kk*pi/d)**2)
+       az = rmq*(COS(rmp)+im*SIN(rmp))
+       IF ( emm(lm) .eq. 0 ) THEN
+          aw = REAL(aw,KIND=GP)
+          az = REAL(az,KIND=GP)
+       ENDIF
+       IF ((lm.lt.lmsta).OR.(lm.gt.lmend)) CYCLE
+       DO k = 1,nz-Cz
+          x = (z(k)-z(1))/d-0.5_GP
+          IF ( MODULO(kk,2) .eq. 1 ) THEN
+             C1(lm,k) = C1(lm,k)+aw*(COSH(rm1*x)/COSH(0.5_GP*rm1)- &
+                        COS(rm1*x)/COS(0.5_GP*rm1))
+          ELSE
+             C1(lm,k) = C1(lm,k)+aw*(SINH(rm1*x)/SINH(0.5_GP*rm1)- &
+                        SIN(rm1*x)/SIN(0.5_GP*rm1))
+          ENDIF
+          state(solver%VELOCITY)%ccomp(lm,k) =                     &
+                state(solver%VELOCITY)%ccomp(lm,k)+                &
+                az*SIN(kk*pi*(z(k)-z(1))/d)
+       END DO
+    END DO
+    END DO
+
+    ! Normalize, and D_l F_W
+    CALL normvec(C1,state(solver%VELOCITY)%ccomp,f0)
+    CALL dlr(C1,state(solver%VELOCITY+1)%ccomp)
+
     class default
       error stop "This solver does not support velocity forcing"
     end select
-  end subroutine init_uniformfv
+
+    call solver%workspace_%free_complex_tmp(C1)
+  end subroutine init_cbnoisefv
+
+
+  ! ===================================================================
+  ! Update methods
+  ! ===================================================================
+
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  !! Slowly evolving random phases. This update method
+  !! requires randomnes in the generation of the forcing,
+  !! i.e., it doesn't work with deterministic forcing as ABC.
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  subroutine update_shufflefv(this, force, solver, state)
+    use equationbase_mod
+    use gmem
+    use grid
+    use mpivars
+    use status
+    use filefmt
+    use commtypes
+    implicit none
+
+    class(shuffleupdt_fv), intent(inout)           :: this
+    class     (forceBase), intent   (in)           :: force
+    class  (EquationBase), intent(inout)           :: solver
+    type     (GStateComp), intent(inout)           :: state(:)
+    integer                                        :: lm,k
+    logical                                        :: bret
+
+    ! If not initialized, initialize the method
+    if ( .not. this%binit_ ) then
+      call solver%workspace_%get_complex_tmp(this%ftold_,bret)
+      call solver%workspace_%get_complex_tmp(this%fpold_,bret)
+      call solver%workspace_%get_complex_tmp(this%ftnew_,bret)
+      call solver%workspace_%get_complex_tmp(this%fpnew_,bret)
+      if ( stat .eq. 0 ) then ! Generate new forcing
+         timef = fstep
+      else                    ! Read previous forcing state
+        write(ext, fmtext) tind
+        call io_readc(1,solver%idir_,'fZold',ext,solver%planio_,this%ftold_)
+        call io_readc(1,solver%idir_,'fphiold',ext,solver%planio_,this%fpold_)
+        call io_readc(1,solver%idir_,'fZnew',ext,solver%planio_,this%ftnew_)
+        call io_readc(1,solver%idir_,'fphinew',ext,solver%planio_,this%fpnew_)
+        call gupdate_to(this%ftold_) ! Device copies (no-ops in host builds)
+        call gupdate_to(this%fpold_)
+        call gupdate_to(this%ftnew_)
+        call gupdate_to(this%fpnew_)
+      endif
+      this%binit_ = .TRUE.
+    endif
+
+    select type (solver)
+    class is (VelocityBase)
+      ! Generate new forcing states when the correlation time is reached
+      if (timef.eq.fstep) then
+        ! Keeps a copy of the last forcing state (the host copies are
+        ! refreshed first: the blends of the previous steps ran on the
+        ! device copies in offload builds)
+        call gupdate_from(state(solver%VELOCITY  )%ccomp)
+        call gupdate_from(state(solver%VELOCITY+1)%ccomp)
+        do k = 1,nz
+          do lm = lmsta,lmend
+            this%ftold_(lm,k) = state(solver%VELOCITY  )%ccomp(lm,k)
+            this%fpold_(lm,k) = state(solver%VELOCITY+1)%ccomp(lm,k)
+          end do
+        end do
+        call force%init_GForce(solver,state)     ! Creates a new forcing
+        do k = 1,nz                     ! Copies the new forcing to fnew
+          do lm = lmsta,lmend
+            this%ftnew_(lm,k) = state(solver%VELOCITY  )%ccomp(lm,k)
+            this%fpnew_(lm,k) = state(solver%VELOCITY+1)%ccomp(lm,k)
+          end do
+        end do
+        ! Device copies of the old and new states for the blends of
+        ! the next fstep steps (no-ops in host builds)
+        call gupdate_to(this%ftold_)
+        call gupdate_to(this%fpold_)
+        call gupdate_to(this%ftnew_)
+        call gupdate_to(this%fpnew_)
+        this%changed_ = .true. ! Host copies of the state modified
+      endif
+    class default
+      error stop "This solver does not support velocity forcing"
+    end select
+
+    ! If we just wrote binary files, we save the force state, in
+    ! spectral space as the states of the solver
+    if ((timet.eq.0).and.(bench.eq.0)) then
+      write(ext, fmtext) tind
+      call io_writec(1,solver%odir_,'fZold',ext,solver%planio_,this%ftold_)
+      call io_writec(1,solver%odir_,'fphiold',ext,solver%planio_,this%fpold_)
+      call io_writec(1,solver%odir_,'fZnew',ext,solver%planio_,this%ftnew_)
+      call io_writec(1,solver%odir_,'fphinew',ext,solver%planio_,this%fpnew_)
+    endif
+  end subroutine update_shufflefv
+
+
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  !! Second pass of the shuffle update: slowly updates the
+  !! forcing at every time step, f = (1-rmp).fold + rmp.fnew.
+  !! The weight is 1/fstep right after a new state is generated
+  !! (timef = fstep) and reaches 1 after fstep steps. In the
+  !! step of the generation the blend is done on the host
+  !! copies (uploaded by the main program with the rest of the
+  !! state), in the other steps on the device copies (offload
+  !! builds; the host copies are left stale).
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  subroutine blend_shufflefv(this, solver, state)
+    use equationbase_mod
+    use status
+    implicit none
+
+    class(shuffleupdt_fv), intent(inout)             :: this
+    class  (EquationBase), intent(inout)             :: solver
+    type     (GStateComp), intent(inout)             :: state(:)
+    real(kind=GP)                                    :: rmp
+
+    select type (solver)
+    class is (VelocityBase)
+      rmp = float(mod(timef,fstep)+1)/float(fstep)
+      call blend_forcing(state(solver%VELOCITY  )%ccomp,this%ftold_, &
+                         this%ftnew_,rmp,timef.ne.fstep)
+      call blend_forcing(state(solver%VELOCITY+1)%ccomp,this%fpold_, &
+                         this%fpnew_,rmp,timef.ne.fstep)
+    class default
+      error stop "This solver does not support velocity forcing"
+    end select
+  end subroutine blend_shufflefv
 
 end module force_velocity

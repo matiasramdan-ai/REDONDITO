@@ -5,12 +5,12 @@
 # (src/memmgt/), el timer (src/utils/), las rutinas pseudoespectrales
 # (src/pseudo/), las condiciones de borde (src/boundary/), la entrada
 # y salida (src/mpiio/), las clases del solver (src/pdes/), las
-# condiciones iniciales (src/ic/), los steppers (src/steppers/) y la
-# prueba de la GPU contra la CPU (src/). Los módulos y los objetos
-# quedan en build/amd/ y el ejecutable en bin/amd/; corre solo en un
-# nodo con GPU. LAPACK sale de la OpenBLAS de gnu15, que está
-# compilada con gfortran: por eso se enlaza también libgfortran, y las
-# dos con rpath para encontrarlas al correr.
+# condiciones iniciales (src/ic/), el forzado (src/force/), los
+# steppers (src/steppers/) y la prueba de la GPU contra la CPU (src/).
+# Los módulos y los objetos quedan en build/amd/ y el ejecutable en
+# bin/amd/; corre solo en un nodo con GPU. LAPACK sale de la OpenBLAS
+# de gnu15, que está compilada con gfortran: por eso se enlaza también
+# libgfortran, y las dos con rpath para encontrarlas al correr.
 set -e
 cd $(dirname $0)
 module purge; module load rocm/7.2
@@ -45,7 +45,9 @@ $FC -c ../../src/utils/gutils_mod.f90 ../../src/mpiio/binary_mod.f90 \
   ../../src/pdes/equation_base.f90 ../../src/steppers/gstepper_base.f90 \
   ../../src/steppers/canuto_stepper.f90 ../../src/steppers/stepper_factory.f90 \
   ../../src/pdes/hd_solver.f90 ../../src/pdes/equation_factory.f90 \
-  ../../src/ic/ic_base.f90 ../../src/ic/ic_velocity.f90 ../../src/ic/ic_factory.f90
+  ../../src/ic/ic_base.f90 ../../src/ic/ic_velocity.f90 ../../src/ic/ic_factory.f90 \
+  ../../src/force/force_base.f90 ../../src/force/force_velocity.f90 \
+  ../../src/force/force_factory.f90
 OBJ="gtimer_mod.o gdevice_mod.o fprecision_mod.o gfft_bindings.o"
 OBJ="$OBJ sphp_mod.o fcgram_mod.o sphp_sca.o sphp_vec.o gmem_mod.o"
 OBJ="$OBJ pseudospec_mod.o workspace.o pseudospec_hd.o boundary_mod.o"
@@ -53,4 +55,5 @@ OBJ="$OBJ gstate_mod.o"
 OBJ="$OBJ gutils_mod.o binary_mod.o binary_io.o status_mod.o"
 OBJ="$OBJ equation_base.o gstepper_base.o canuto_stepper.o stepper_factory.o"
 OBJ="$OBJ hd_solver.o equation_factory.o ic_base.o ic_velocity.o ic_factory.o"
+OBJ="$OBJ force_base.o force_velocity.o force_factory.o"
 $FC ../../src/prueba_gpu.f90 $OBJ $LIBS -o ../../bin/amd/prueba_gpu
