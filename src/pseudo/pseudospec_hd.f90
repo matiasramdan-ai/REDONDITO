@@ -597,3 +597,115 @@
 
       RETURN
       END SUBROUTINE normvec
+
+!*****************************************************************
+      SUBROUTINE torpol_to_vec(pol,tor,vr,vt,vp)
+!-----------------------------------------------------------------
+!
+! Velocidad u = curl curl (W e_r) + curl (Z e_r) en el espacio
+! físico a partir de W y Z en (lm,r): arma los coeficientes de SHTns
+! Q = l(l+1) W/r**2, S = (dW/dr)/r y T = Z/r y los sintetiza con
+! fftp2d_qst_to_vec, como torpol_to_spat de MagIC. La entrada no se
+! modifica. Usa cuatro temporarios complejos del pool (uno lo usa
+! derivr).
+!
+! Parameters
+!     pol     : input matrix with W, in (lm,r)
+!     tor     : input matrix with Z, in (lm,r)
+!     vr,vt,vp: at the output contain u_r, u_theta and u_phi, in the
+!               physical space
+!-----------------------------------------------------------------
+
+      USE fprecision
+      USE commtypes
+      USE mpivars
+      USE grid
+      USE kes
+      USE fft
+      USE class_GWorkspace3D, ONLY: gws
+      IMPLICIT NONE
+
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nz)    :: pol,tor
+      REAL(KIND=GP), INTENT(OUT), DIMENSION(nlat,nphi,ksta:kend) :: vr,vt,vp
+      COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1,c2,c3
+      REAL(KIND=GP)    :: ll
+      INTEGER          :: k,lm
+      LOGICAL          :: bret
+
+      CALL gws%get_complex_tmp(c1,bret)
+      CALL gws%get_complex_tmp(c2,bret)
+      CALL gws%get_complex_tmp(c3,bret)
+      CALL derivr(pol,c2,1,'r')
+!$omp parallel do private (lm,ll)
+      DO k = 1,nz
+         DO lm = lmsta,lmend
+            ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
+            c1(lm,k) = ll*pol(lm,k)/z(k)**2
+            c2(lm,k) = c2(lm,k)/z(k)
+            c3(lm,k) = tor(lm,k)/z(k)
+         END DO
+      END DO
+      CALL fftp2d_qst_to_vec(planfc,c1,c2,c3,vr,vt,vp,MPI_COMM_WORLD)
+      CALL gws%free_complex_tmp(c1)
+      CALL gws%free_complex_tmp(c2)
+      CALL gws%free_complex_tmp(c3)
+
+      RETURN
+      END SUBROUTINE torpol_to_vec
+
+!*****************************************************************
+      SUBROUTINE vec_to_torpol(vr,vt,vp,pol,tor)
+!-----------------------------------------------------------------
+!
+! W y Z en (lm,r) a partir de la velocidad en el espacio físico:
+! analiza (u_r,u_theta,u_phi) con fftp2d_vec_to_qst y recupera
+! W = r**2 Q/(l(l+1)) y Z = r T, con W = Z = 0 en l = 0 y en los
+! puntos de la continuación (k > nz-Cz). La entrada se destruye.
+! Usa tres temporarios complejos del pool.
+!
+! Parameters
+!     vr,vt,vp: input matrices with u_r, u_theta and u_phi, in the
+!               physical space (destroyed)
+!     pol     : at the output contains W, in (lm,r)
+!     tor     : at the output contains Z, in (lm,r)
+!-----------------------------------------------------------------
+
+      USE fprecision
+      USE commtypes
+      USE mpivars
+      USE grid
+      USE kes
+      USE fft
+      USE class_GWorkspace3D, ONLY: gws
+      IMPLICIT NONE
+
+      REAL(KIND=GP), INTENT(INOUT), DIMENSION(nlat,nphi,ksta:kend) :: vr,vt,vp
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz)    :: pol,tor
+      COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1,c2,c3
+      REAL(KIND=GP)    :: ll
+      INTEGER          :: k,lm
+      LOGICAL          :: bret
+
+      CALL gws%get_complex_tmp(c1,bret)
+      CALL gws%get_complex_tmp(c2,bret)
+      CALL gws%get_complex_tmp(c3,bret)
+      CALL fftp2d_vec_to_qst(planfc,vr,vt,vp,c1,c2,c3,MPI_COMM_WORLD)
+!$omp parallel do private (lm,ll)
+      DO k = 1,nz
+         DO lm = lmsta,lmend
+            IF ((ell(lm).eq.0).OR.(k.gt.nz-Cz)) THEN
+               pol(lm,k) = 0.0_GP
+               tor(lm,k) = 0.0_GP
+            ELSE
+               ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
+               pol(lm,k) = z(k)**2*c1(lm,k)/ll
+               tor(lm,k) = z(k)*c3(lm,k)
+            ENDIF
+         END DO
+      END DO
+      CALL gws%free_complex_tmp(c1)
+      CALL gws%free_complex_tmp(c2)
+      CALL gws%free_complex_tmp(c3)
+
+      RETURN
+      END SUBROUTINE vec_to_torpol

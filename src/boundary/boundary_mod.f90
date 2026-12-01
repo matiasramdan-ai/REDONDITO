@@ -10,9 +10,11 @@ MODULE boundary
 
       IMPLICIT NONE
 
-      ! Tipo de condición en cada pared, rint y rext (ver v_parsebc)
+      ! Tipo de condición en cada pared, rint y rext (ver v_parsebc y
+      ! s_parsebc); para un escalar, además, el valor en cada pared
       TYPE BCPLAN
-         INTEGER  :: bcint,bcext
+         INTEGER       :: bcint,bcext
+         REAL(KIND=GP) :: valint,valext
       ENDTYPE BCPLAN
 
       ! Para cada l de 1 a lmax, M_l: las columnas 3 a N-2 de B_l^-1
@@ -30,17 +32,20 @@ MODULE boundary
       CONTAINS
 
       INCLUDE 'vboundary.f90'
+      INCLUDE 'sboundary.f90'
 
 !***************************************************************************
-      SUBROUTINE setup_bc(this,planfc,bckind,field)
+      SUBROUTINE setup_bc(this,planfc,bckind,field,bcval)
 !---------------------------------------------------------------------------
 !  Add field and boundary conditions to the plan
 !  ARGUMENTS:
 !    this   : 'this' instance of a BCPLAN. [INOUT]
 !    planfc : FCPLAN that will be used for the boundary conditions. [INOUT]
 !    bckind : tipo de condición en cada pared, rint y rext. [IN]
-!    field  : Field whose boundary conditions must be set up. Only
-!             'v' (the velocity) is available.
+!    field  : Field whose boundary conditions must be set up: 'v' (the
+!             velocity) or 's' (a scalar).
+!    bcval  : valor del escalar en cada pared (opcional, solo para
+!             's'; si falta, cero). [IN]
 !---------------------------------------------------------------------------
       USE fcgram
 
@@ -50,9 +55,16 @@ MODULE boundary
       TYPE(FCPLAN), INTENT(INOUT)          :: planfc
       CHARACTER(len=15), INTENT(IN)        :: bckind(2)
       CHARACTER(len=*), INTENT(IN)         :: field
+      REAL(KIND=GP), INTENT(IN), OPTIONAL  :: bcval(2)
 
       IF ( field .eq. 'v' ) THEN
          CALL v_setup(this,planfc,bckind)
+      ELSE IF ( field .eq. 's' ) THEN
+         IF ( PRESENT(bcval) ) THEN
+            CALL s_setup(this,planfc,bckind,bcval)
+         ELSE
+            CALL s_setup(this,planfc,bckind,(/ 0.0_GP,0.0_GP /))
+         ENDIF
       ENDIF
 
       RETURN

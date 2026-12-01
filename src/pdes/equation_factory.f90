@@ -7,7 +7,7 @@
 ! components the solver needs.
 !
 ! SPECTER version of GHOST's equation_factory.f90 (new_paradigm
-! branch), with the HD solver only.
+! branch), with the HD solver, and the HEAT solver of REDONDITO.
 !
 ! DATE : 03/29/26 (PDM)
 ! ===================================================================
@@ -15,6 +15,7 @@
 module equation_factory
   USE equationbase_mod
   USE hd_mod
+  USE heat_mod
 ! USE userdefinedpde_mod
 
   IMPLICIT NONE
@@ -57,6 +58,9 @@ CONTAINS
       case ('HD')
         allocate(HDsolver    :: new_object)
         NUMTMPCOMP = 10; NUMTMPREAL = 7
+      case ('HEAT')
+        allocate(HeatSolver  :: new_object)
+        NUMTMPCOMP =  6; NUMTMPREAL = 3
 !     case ('UserDefined')
 !       allocate(UserDefinedsolver :: new_object)
 !       NUMTMPCOMP =  8; NUMTMPREAL = 3
