@@ -12,6 +12,10 @@
 !   2. T = 1 en rint y T = 0 en rext, desde T = 0 hasta t = 2: el
 !      estado de conducción, T = (1/r - 1/r2)/(1/r1 - 1/r2), solo en
 !      l = 0; los demás modos quedan en cero.
+!   3. Paredes aislantes (dT/dr = 0 en las dos) y T = cos(pi (r-r1)/d)
+!      en los l = 2: la tasa entre t = 2 y t = 2.5, contra el autovalor
+!      discreto con las paredes atadas al interior como en s_imposebc
+!      (Python, N = 39) y el exacto (con funciones de Bessel).
 ! Corre con cualquier cantidad de tareas y tiene que dar lo mismo.
 !=================================================================
 
@@ -36,9 +40,12 @@
 
       CHARACTER(len=*), PARAMETER :: tdir = &
                '/home/mramdan/Doctorado/REDONDO/SPECTER/tables'
-! k**2 del modo más lento con l = 2: discreto (N = 39) y exacto
+! k**2 del modo más lento con l = 2: discreto (N = 39) y exacto, con
+! T = 0 en las paredes (kdis, kexa) y con paredes aislantes (fdis, fexa)
       REAL(KIND=GP), PARAMETER :: kdis = 16.332333259731_GP
       REAL(KIND=GP), PARAMETER :: kexa = 16.332284615248_GP
+      REAL(KIND=GP), PARAMETER :: fdis = 4.847538679836_GP
+      REAL(KIND=GP), PARAMETER :: fexa = 4.847683973354_GP
       REAL(KIND=GP), PARAMETER :: dt = 1.0e-4_GP
       CLASS(EquationBase), ALLOCATABLE, TARGET :: fluid
       TYPE(GWorkspace), TARGET :: ws
@@ -48,7 +55,7 @@
       CALL MPI_INIT(ierr)
       CALL MPI_COMM_SIZE(MPI_COMM_WORLD,nprocs,ierr)
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
-      CALL namelist(0.0_GP)
+      CALL namelist(0.0_GP,'fixed')
       CALL grid_init('prueba.inp')
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
       CALL range(1,nz,nprocs,myrank,ksta,kend)
@@ -74,13 +81,20 @@
          PRINT '(3X,A,ES9.2,A,ES9.2)', 'conducción, error en T(r):', &
                res(1),'   modos con l > 0:',res(2)
       ENDIF
+      CALL corre(3,res)
+      IF (myrank.eq.0) THEN
+         PRINT '(3X,A,F17.12)', 'paredes aislantes, k**2 con l = 2:',res(1)
+         PRINT '(3X,A,ES9.2,A,ES9.2)', 'contra el discreto:',      &
+               ABS(res(1)-fdis)/fdis,'   contra el exacto:',       &
+               ABS(res(1)-fexa)/fexa
+      ENDIF
       CALL terminar()
       CALL MPI_FINALIZE(ierr)
 
       CONTAINS
 
 ! Arma el solver y el stepper del caso, lo corre y devuelve k**2
-! (caso 1) o los errores de la conducción (caso 2)
+! (casos 1 y 3) o los errores de la conducción (caso 2)
       SUBROUTINE corre(caso,res)
       INTEGER, INTENT(IN) :: caso
       REAL(KIND=GP), INTENT(OUT) :: res(2)
@@ -90,8 +104,9 @@
       REAL(KIND=GP) :: n1,n2,t1,t2,r1,r2,te,loc(2)
       INTEGER :: nstep,i1,t,lm,k,n
 
-      IF (caso.eq.1) CALL namelist(0.0_GP)
-      IF (caso.eq.2) CALL namelist(1.0_GP)
+      IF (caso.eq.1) CALL namelist(0.0_GP,'fixed')
+      IF (caso.eq.2) CALL namelist(1.0_GP,'fixed')
+      IF (caso.eq.3) CALL namelist(0.0_GP,'flux')
       sol = init_pdes_from_file('prueba.inp')
       CALL sol%Solver_ctor('prueba.inp',ws,planio)
       CALL GState_alloc(field,sol%state_size())
@@ -107,6 +122,8 @@
             field(1)%ccomp(lm,k) = 0.0_GP
             IF ((caso.eq.1).AND.(ell(lm).eq.2)) &
                field(1)%ccomp(lm,k) = SIN(pi*(z(k)-r1)/(r2-r1))
+            IF ((caso.eq.3).AND.(ell(lm).eq.2)) &
+               field(1)%ccomp(lm,k) = COS(pi*(z(k)-r1)/(r2-r1))
          END DO
       END DO
       CALL sol%end_stage(field,1,1)
@@ -114,15 +131,19 @@
       t1 = 0.8_GP
       t2 = 1.0_GP
       IF (caso.eq.2) t2 = 2.0_GP
+      IF (caso.eq.3) THEN
+         t1 = 2.0_GP
+         t2 = 2.5_GP
+      ENDIF
       nstep = NINT(t2/dt)
       i1 = NINT(t1/dt)
       DO t = 1,nstep
          CALL GState_copy(field,field_nxt)
          CALL stepper%gstep((t-1)*dt,field,force,dt,field_nxt)
-         IF ((caso.eq.1).AND.(t.eq.i1)) CALL maxl2(field_nxt,n1)
+         IF ((caso.ne.2).AND.(t.eq.i1)) CALL maxl2(field_nxt,n1)
       END DO
       res = 0.0_GP
-      IF (caso.eq.1) THEN
+      IF (caso.ne.2) THEN
          CALL maxl2(field_nxt,n2)
          res(1) = LOG(n1/n2)/(t2-t1)
       ELSE
@@ -155,17 +176,19 @@
       CALL MPI_ALLREDUCE(l,m,1,GC_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
       END SUBROUTINE maxl2
 
-! La namelist, con la temperatura de la pared interna tin
-      SUBROUTINE namelist(tin)
+! La namelist, con la temperatura de la pared interna tin y el tipo
+! de las dos paredes
+      SUBROUTINE namelist(tin,bc)
       REAL(KIND=GP), INTENT(IN) :: tin
+      CHARACTER(len=*), INTENT(IN) :: bc
       IF (myrank.eq.0) THEN
          OPEN(1,FILE='prueba.inp',ACTION='write')
          WRITE(1,'(A)') '&grid lmax = 7, nz = 64, Cz = 25, oz = 5 /'
          WRITE(1,'(A)') '&boxparams rint = 0.5, rext = 1.5 /'
          WRITE(1,'(A)') "&pdes solver = 'HEAT' /"
          WRITE(1,'(A)') '&HEAT kappa = 1.0 /'
-         WRITE(1,'(A,F4.1,A)') "&scalbound sbcint = 'fixed', "// &
-               "sbcext = 'fixed', tint = ",tin,", text = 0.0 /"
+         WRITE(1,'(5A,F4.1,A)') "&scalbound sbcint = '",bc, &
+               "', sbcext = '",bc,"', tint = ",tin,", text = 0.0 /"
          WRITE(1,'(A)') "&stepper sname = 'TRADITIONAL', norder = 4 /"
          CLOSE(1)
       ENDIF

@@ -11,10 +11,12 @@ MODULE boundary
       IMPLICIT NONE
 
       ! Tipo de condición en cada pared, rint y rext (ver v_parsebc y
-      ! s_parsebc); para un escalar, además, el valor en cada pared
+      ! s_parsebc); para un escalar, además, el valor en cada pared y
+      ! la inversa de la matriz de 2x2 de las condiciones (s_setup)
       TYPE BCPLAN
          INTEGER       :: bcint,bcext
          REAL(KIND=GP) :: valint,valext
+         REAL(KIND=GP) :: sbinv(2,2)
       ENDTYPE BCPLAN
 
       ! Para cada l de 1 a lmax, M_l: las columnas 3 a N-2 de B_l^-1
@@ -28,6 +30,9 @@ MODULE boundary
 
       ! Las filas 1, 2, N-1 y N de la matriz de d2/dr2 (v_imposebc_fast)
       REAL(KIND=GP), ALLOCATABLE, DIMENSION(:,:) :: d2bor
+
+      ! Las filas 1 y N de la matriz de d/dr (s_imposebc)
+      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:,:) :: d1bor
 
       CONTAINS
 
