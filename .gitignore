@@ -1,2 +1,4 @@
-build/
+build/*
+!build/README
+!build/build_*.sh
 bin/

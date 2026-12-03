@@ -18,6 +18,7 @@ target_link_libraries(pseudobase_lib PUBLIC project_mpi fftp_lib gmem_lib)
 # from the workspace pool (memmgt_lib)
 add_library(pseudo_lib STATIC
   pseudospec_hd.f90
+  pseudospec_esc.f90
 )
 
 target_include_directories(pseudo_lib PUBLIC
