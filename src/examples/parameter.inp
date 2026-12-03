@@ -10,7 +10,7 @@ or = 5               ! order at the boundaries in r
 &status
 idir = "in/"         ! location of binary input
 odir = "out/"        ! destination for binary output
-tdir = "tables/"     ! location of FC-Gram tables (e.g. SPECTER/tables)
+tdir = "../tables/"  ! location of FC-Gram tables
 stat = 0             ! last binary file if restarting an old run
 mult = 1             ! timestep multiplier
 bench = 0            ! benchmark mode if 1

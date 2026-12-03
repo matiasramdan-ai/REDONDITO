@@ -1,0 +1,8 @@
+This directory contains a set of the precomputed tables required to
+perform FC-Gram periodic extensions. Currently the tables in this
+directory span all the cases with matching values (O) from 3 to 9
+and continuation points (C) from 15 to 34.
+
+If another combination of parameters is required, it can be generated
+using the Fortran program available at:
+https://github.com/specter-cfd/fctables.
