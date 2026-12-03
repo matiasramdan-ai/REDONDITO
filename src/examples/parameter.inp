@@ -1,0 +1,83 @@
+! Grid and FC-Gram continuation (see src/pseudo/pseudospec_mod.f90)
+&grid
+lmax = 15            ! maximum degree of the spherical harmonics
+nr = 39              ! physical points in r, from rint to rext
+Cr = 25              ! continuation points in r
+or = 5               ! order at the boundaries in r
+/
+
+! General configuration flags
+&status
+idir = "in/"         ! location of binary input
+odir = "out/"        ! destination for binary output
+tdir = "tables/"     ! location of FC-Gram tables (e.g. SPECTER/tables)
+stat = 0             ! last binary file if restarting an old run
+mult = 1             ! timestep multiplier
+bench = 0            ! benchmark mode if 1
+outs = 0             ! controls the amount of output
+dt = 1.e-4           ! time step
+step = 200           ! total number of steps
+tstep = 100          ! number of steps between binary output
+cstep = 10           ! number of steps between writing global quantities
+cort = 1.            ! global correlation time for random forcing methods
+seed = 1000          ! seed for the random number generator
+/
+
+! Shell size
+&boxparams
+rint = 0.5           ! inner radius
+rext = 1.5           ! outer radius
+/
+
+! PDE solver (see src/pdes/equation_factory.f90)
+&pdes
+solver = "HD"        ! HD or HEAT
+/
+
+! Parameters of the HD solver (see src/pdes/hd_solver.f90)
+&HD
+nu = 1.              ! kinematic viscosity
+/
+
+! Parameters for the velocity boundary conditions
+&velbound
+vbcint = "noslip"    ! velocity BC kind at r=rint
+vbcext = "noslip"    ! velocity BC kind at r=rext
+/
+
+! Time stepper (see src/steppers/stepper_factory.f90)
+&stepper
+sname = "TRADITIONAL"  ! Runge-Kutta of Canuto et al.
+norder = 4           ! order of the Runge-Kutta method
+/
+
+! Initial conditions for the velocity (see src/ic/ic_velocity.f90),
+! applied in order
+&initial_conditions
+iclist = "null_v;cbnoise_v" ! read_v, null_v, cbnoise_v
+/
+
+! Incompressible noise that satisfies no-slip at the walls
+&cbnoise_v
+u0 = 0.3             ! energy of the velocity, <|v|^2>
+ldn = 1              ! minimum degree l
+lup = 10             ! maximum degree l
+nmin = 1             ! minimum Chandrasekhar-Reid harmonic
+nmax = 6             ! maximum Chandrasekhar-Reid harmonic
+/
+
+! Mechanical forcing (see src/force/force_velocity.f90): pairs
+! "forcing,update method" separated by ";"
+&forcing
+forces = "cbnoise_fv,constant_fv" ! null_fv or cbnoise_fv; constant_fv or shuffle_fv
+cort = 1.            ! correlation time of the forcing
+/
+
+! Incompressible noise that satisfies no-slip at the walls
+&cbnoise_fv
+f0 = 0.1             ! energy of the forcing, <|f|^2>
+ldn = 1              ! minimum degree l
+lup = 10             ! maximum degree l
+nmin = 1             ! minimum Chandrasekhar-Reid harmonic
+nmax = 6             ! maximum Chandrasekhar-Reid harmonic
+/
