@@ -23,7 +23,7 @@ MODULE fcgram
          ! Tables used for Dirichlet periodic extension and for
          ! reconstructions using Neumann or second normal derivative
          ! at the boundaries
-         DOUBLE PRECISION, ALLOCATABLE, DIMENSION(:,:) :: dir
+         DOUBLE PRECISION, ALLOCATABLE, DIMENSION(:,:)  :: dir
          DOUBLE PRECISION, ALLOCATABLE, DIMENSION(:)    :: neu,neu2
          ! Grid spacing
          REAL(KIND=GP)  :: dx
@@ -32,7 +32,7 @@ MODULE fcgram
       END TYPE FCCOORD
 
       TYPE FCPLAN
-         TYPE(FCCOORD)      :: x,y,z
+         TYPE(FCCOORD)      :: x,y,r
          TYPE(FFTPLAN)      :: planrc, plancr
          CHARACTER(len=128) :: tdir
       END TYPE FCPLAN
@@ -46,19 +46,17 @@ MODULE fcgram
 
       CONTAINS
 !**********************************************************************
-      SUBROUTINE fcgram_create_plan(this,N,C,o,dx,tdir,fftflags, &
+      SUBROUTINE fcgram_create_plan(this,N,C,o,dr,tdir,fftflags, &
                       lmax)
 !----------------------------------------------------------------------
 !  Main explicit constructor
 !  ARGUMENTS:
 !    this     : 'this' instance constructor. [OUT]
-!    N        : A 3-tuple containing the total number of points (i.e. 
-!             the array size) in each direction. [IN]
-!    C        : A 3-tuple containing the number of continuation points.
-!             (Cx,Cy,Cz). Only Cz can be nonzero. [IN]
-!    o        : A 3-tuple containing the accuracy order desired in each
-!             direction (ox,oy,oz). Only oz can be nonzero. [IN]
-!    dx       : A 3-tuple containing the spacings (dx,dy,dz). [IN]
+!    N        : A 3-tuple containing the total number of points (i.e.
+!             the array size) in each direction, (nlat,nphi,nrc). [IN]
+!    C        : number of continuation points in r, Cr. [IN]
+!    o        : accuracy order at the boundaries in r, or. [IN]
+!    dr       : grid spacing in r. [IN]
 !    tdir     : Directory containing the FC-Gram tables. [IN]
 !    fftflags : Flags for FFT plans creation (see sphp_sca.F90)
 !    lmax     : grado máximo de los armónicos esféricos. [IN]
@@ -71,32 +69,30 @@ MODULE fcgram
       IMPLICIT NONE
 
       TYPE(FCPLAN), INTENT(OUT)    :: this
-      INTEGER, INTENT(IN)          :: N(3), C(3), o(3), fftflags
-      REAL(KIND=GP), INTENT(IN)    :: dx(3)
+      INTEGER, INTENT(IN)          :: N(3), C, o, fftflags
+      REAL(KIND=GP), INTENT(IN)    :: dr
       CHARACTER(len=*), INTENT(IN) :: tdir
       INTEGER, INTENT(IN)          :: lmax
 
-      this%x%dx = dx(1)
-      this%y%dx = dx(2)
-      this%z%dx = dx(3)
+      this%r%dx = dr
   
       this%x%N  = N(1)
       this%y%N  = N(2)
-      this%z%N  = N(3)
+      this%r%N  = N(3)
 
-      this%x%C  = C(1)
-      this%y%C  = C(2)
-      this%z%C  = C(3)
+      this%x%C  = 0
+      this%y%C  = 0
+      this%r%C  = C
 
-      this%x%d  = o(1)
-      this%y%d  = o(2)
-      this%z%d  = o(3)
+      this%x%d  = 0
+      this%y%d  = 0
+      this%r%d  = o
 
-      ! Only the z direction can be non-periodic
+      ! Only the r direction can be non-periodic
       IF (this%x%C .ne. 0 .OR. this%x%d .ne. 0 .OR. &
           this%y%C .ne. 0 .OR. this%y%d .ne. 0) THEN
          IF (myrank .eq. 0) PRINT*, "[ERROR] FC-Gram continuation is only ",&
-            "supported in z (Cx = Cy = 0 and ox = oy = 0). Aborting..."
+            "supported in r (Cx = Cy = 0 and ox = oy = 0). Aborting..."
          CALL MPI_FINALIZE(ierr)
          STOP
       ENDIF
@@ -135,14 +131,14 @@ MODULE fcgram
          STOP
       ENDIF
       ! Z
-      IF (this%z%C .eq. 0 .AND. this%z%d .eq. 0) THEN
-         IF (myrank .eq. 0) PRINT*, "[INFO] Tables for z dimension ", &
+      IF (this%r%C .eq. 0 .AND. this%r%d .eq. 0) THEN
+         IF (myrank .eq. 0) PRINT*, "[INFO] Tables for r dimension ", &
             "not loaded as it is a periodic direction."
-      ELSE IF (this%z%C .gt. 0 .AND. this%z%d .gt. 0) THEN
-         CALL load_dirichlet_tables(this%z, tdir)
+      ELSE IF (this%r%C .gt. 0 .AND. this%r%d .gt. 0) THEN
+         CALL load_dirichlet_tables(this%r, tdir)
       ELSE 
          IF (myrank .eq. 0) PRINT*, "[ERROR] Mismatch in continuation",&
-            " or matching points in z direction. Aborting..."
+            " or matching points in r direction. Aborting..."
          CALL MPI_FINALIZE(ierr)
          STOP
       ENDIF
@@ -163,15 +159,15 @@ MODULE fcgram
 
       IF ( ALLOCATED(this%x%dir) ) DEALLOCATE(this%x%dir)
       IF ( ALLOCATED(this%y%dir) ) DEALLOCATE(this%y%dir)
-      IF ( ALLOCATED(this%z%dir) ) DEALLOCATE(this%z%dir)
+      IF ( ALLOCATED(this%r%dir) ) DEALLOCATE(this%r%dir)
 
       IF ( ALLOCATED(this%x%neu) ) DEALLOCATE(this%x%neu)
       IF ( ALLOCATED(this%y%neu) ) DEALLOCATE(this%y%neu)
-      IF ( ALLOCATED(this%z%neu) ) DEALLOCATE(this%z%neu)
+      IF ( ALLOCATED(this%r%neu) ) DEALLOCATE(this%r%neu)
 
       IF ( ALLOCATED(this%x%neu2) ) DEALLOCATE(this%x%neu2)
       IF ( ALLOCATED(this%y%neu2) ) DEALLOCATE(this%y%neu2)
-      IF ( ALLOCATED(this%z%neu2) ) DEALLOCATE(this%z%neu2)
+      IF ( ALLOCATED(this%r%neu2) ) DEALLOCATE(this%r%neu2)
 
       CALL fftp3d_destroy_plan(this%plancr)
       CALL fftp3d_destroy_plan(this%planrc)
@@ -393,7 +389,7 @@ MODULE fcgram
       IMPLICIT NONE
 
       TYPE(FCPLAN), INTENT(IN)                                                :: plan
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(plan%z%N,plan%y%N,ista:iend) :: f
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(plan%r%N,plan%y%N,ista:iend) :: f
       INTEGER, INTENT(IN)                                                     :: boun, ord
 
       INTEGER        :: Cy,Cz,dy,dz,ny,nz
@@ -402,12 +398,12 @@ MODULE fcgram
       CALL GTStart(hneu)
 
       ny = plan%y%N
-      nz = plan%z%N
+      nz = plan%r%N
 
       Cy = plan%y%C
-      Cz = plan%z%C
+      Cz = plan%r%C
       dy = plan%y%d
-      dz = plan%z%d
+      dz = plan%r%d
 
       ! ...........
       ! Y direction
@@ -459,47 +455,47 @@ MODULE fcgram
       ! ...........
       ! Z direction
       ! ...........
-      ELSEIF ( boun .eq. 5 .AND. ord .eq. 1 .AND. ALLOCATED(plan%z%neu) ) THEN
+      ELSEIF ( boun .eq. 5 .AND. ord .eq. 1 .AND. ALLOCATED(plan%r%neu) ) THEN
 !$omp paralleldo if (iend-ista.ge.nth) private (j,k)
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(1,j,i) = plan%z%neu(dz)*f(1,j,i)
+               f(1,j,i) = plan%r%neu(dz)*f(1,j,i)
                DO k=1,dz-1
-                  f(1,j,i) = f(1,j,i) + plan%z%neu(k)*f(dz+1-k,j,i)
+                  f(1,j,i) = f(1,j,i) + plan%r%neu(k)*f(dz+1-k,j,i)
                ENDDO
             ENDDO
          ENDDO
-      ELSEIF ( boun .eq. 5 .AND. ord .eq. 2 .AND. ALLOCATED(plan%z%neu2) ) THEN
+      ELSEIF ( boun .eq. 5 .AND. ord .eq. 2 .AND. ALLOCATED(plan%r%neu2) ) THEN
 !$omp paralleldo if (iend-ista.ge.nth) private (j,k)
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(1,j,i) = plan%z%neu2(dz)*f(1,j,i)
+               f(1,j,i) = plan%r%neu2(dz)*f(1,j,i)
                DO k=1,dz-1
-                  f(1,j,i) = f(1,j,i) + plan%z%neu2(k)*f(dz+1-k,j,i)
+                  f(1,j,i) = f(1,j,i) + plan%r%neu2(k)*f(dz+1-k,j,i)
                ENDDO
             ENDDO
          ENDDO
-      ELSEIF ( boun .eq. 6 .AND. ord .eq. 1 .AND. ALLOCATED(plan%z%neu) ) THEN
+      ELSEIF ( boun .eq. 6 .AND. ord .eq. 1 .AND. ALLOCATED(plan%r%neu) ) THEN
 !$omp paralleldo if (iend-ista.ge.nth) private (j,k)
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(nz-Cz,j,i) = plan%z%neu(dz)*f(nz-Cz,j,i)
+               f(nz-Cz,j,i) = plan%r%neu(dz)*f(nz-Cz,j,i)
                DO k=1,dz-1
-                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%z%neu(k)*f(nz-Cz-dz+k,j,i)
+                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%r%neu(k)*f(nz-Cz-dz+k,j,i)
                ENDDO
             ENDDO
          ENDDO
-      ELSEIF ( boun .eq. 6 .AND. ord .eq. 2 .AND. ALLOCATED(plan%z%neu2) ) THEN
+      ELSEIF ( boun .eq. 6 .AND. ord .eq. 2 .AND. ALLOCATED(plan%r%neu2) ) THEN
 !$omp paralleldo if (iend-ista.ge.nth) private (j,k)
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(nz-Cz,j,i) = plan%z%neu2(dz)*f(nz-Cz,j,i)
+               f(nz-Cz,j,i) = plan%r%neu2(dz)*f(nz-Cz,j,i)
                DO k=1,dz-1
-                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%z%neu2(k)*f(nz-Cz-dz+k,j,i)
+                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%r%neu2(k)*f(nz-Cz-dz+k,j,i)
                ENDDO
             ENDDO
          ENDDO
@@ -547,7 +543,7 @@ MODULE fcgram
       IMPLICIT NONE
 
       TYPE(FCPLAN), INTENT(IN)                                                :: plan
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(plan%z%N,plan%y%N,ista:iend) :: f
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(plan%r%N,plan%y%N,ista:iend) :: f
       REAL(KIND=GP), INTENT(INOUT), DIMENSION(:,:)                            :: a
       INTEGER, INTENT(IN)                                                     :: boun
 
@@ -557,12 +553,12 @@ MODULE fcgram
       CALL GTStart(hrob)
 
       ny = plan%y%N
-      nz = plan%z%N
+      nz = plan%r%N
 
       Cy = plan%y%C
-      Cz = plan%z%C
+      Cz = plan%r%C
       dy = plan%y%d
-      dz = plan%z%d
+      dz = plan%r%d
 
       IF (boun .eq. 3 .OR. boun .eq. 4) THEN
          IF ( .NOT. ALLOCATED(plan%y%neu) ) THEN
@@ -572,7 +568,7 @@ MODULE fcgram
             STOP
          ENDIF
       ELSE IF (boun .eq. 5 .OR. boun .eq. 6) THEN
-         IF ( .NOT. ALLOCATED(plan%z%neu) ) THEN
+         IF ( .NOT. ALLOCATED(plan%r%neu) ) THEN
             IF (myrank.eq.0) PRINT*, "[ERROR] Neumann table not loaded in", &
                 "robin_reconstruct. Aborting..."
             CALL MPI_FINALIZE(ierr)
@@ -617,12 +613,12 @@ MODULE fcgram
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(1,j,i) = plan%z%neu(dz)*f(1,j,i)
+               f(1,j,i) = plan%r%neu(dz)*f(1,j,i)
                DO k=1,dz-1
-                  f(1,j,i) = f(1,j,i) + plan%z%neu(k)*f(dz+1-k,j,i)
+                  f(1,j,i) = f(1,j,i) + plan%r%neu(k)*f(dz+1-k,j,i)
                ENDDO
                !ista+1 required due to deferred shape
-               f(1,j,i) = f(1,j,i)/(a(j,i-ista+1)*plan%z%neu(dz)+1)
+               f(1,j,i) = f(1,j,i)/(a(j,i-ista+1)*plan%r%neu(dz)+1)
             ENDDO
          ENDDO
       ELSEIF ( boun .eq. 6 ) THEN
@@ -630,12 +626,12 @@ MODULE fcgram
          DO i=ista,iend
 !$omp parallel do if (iend-ista.lt.nth) private (k)
             DO j=1,ny
-               f(nz-Cz,j,i) = plan%z%neu(dz)*f(nz-Cz,j,i)
+               f(nz-Cz,j,i) = plan%r%neu(dz)*f(nz-Cz,j,i)
                DO k=1,dz-1
-                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%z%neu(k)*f(nz-Cz-dz+k,j,i)
+                  f(nz-Cz,j,i) = f(nz-Cz,j,i) + plan%r%neu(k)*f(nz-Cz-dz+k,j,i)
                ENDDO
                !ista+1 required due to deferred shape
-               f(nz-Cz,j,i) = f(nz-Cz,j,i)/(a(j,i-ista+1)*plan%z%neu(dz)+1)  
+               f(nz-Cz,j,i) = f(nz-Cz,j,i)/(a(j,i-ista+1)*plan%r%neu(dz)+1)  
             ENDDO
          ENDDO
       ELSE

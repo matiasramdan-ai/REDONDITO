@@ -7,7 +7,7 @@
 !    v_ph = (1/sin th) dS/dph - dT/dth,
 ! donde Q, S y T son también los campos escalares que arman sus
 ! coeficientes. Como en prueba_sphp, el campo va multiplicado por
-! k en el plano k y corre con cualquier cantidad de tareas hasta nz.
+! k en el plano k y corre con cualquier cantidad de tareas hasta nrc.
 !=================================================================
 
       PROGRAM prueba_vec
@@ -17,8 +17,8 @@
       USE fcgram
       IMPLICIT NONE
 
-! Grilla angular de la regla de 3/2 y nz planos periódicos
-      INTEGER, PARAMETER :: lmax = 15, nz = 6
+! Grilla angular de la regla de 3/2 y nrc planos periódicos
+      INTEGER, PARAMETER :: lmax = 15, nrc = 6
       INTEGER, PARAMETER :: nlat = 3*(lmax+1)/2, nphi = 2*nlat
       INTEGER, PARAMETER :: nlm = (lmax+1)*(lmax+2)/2
       INTEGER, PARAMETER :: ncasos = 8
@@ -39,14 +39,14 @@
       CALL MPI_INIT(ierr)
       CALL MPI_COMM_SIZE(MPI_COMM_WORLD,nprocs,ierr)
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
       ALLOCATE( vr(nlat,nphi,ksta:kend),vt(nlat,nphi,ksta:kend) )
       ALLOCATE( vp(nlat,nphi,ksta:kend) )
-      ALLOCATE( q(lmsta:lmend,nz),s(lmsta:lmend,nz),t(lmsta:lmend,nz) )
+      ALLOCATE( q(lmsta:lmend,nrc),s(lmsta:lmend,nrc),t(lmsta:lmend,nrc) )
 
-      CALL fcgram_create_plan(plan,(/nlat,nphi,nz/),(/0,0,0/), &
-                              (/0,0,0/),(/1.0_GP,1.0_GP,1.0_GP/), &
+      CALL fcgram_create_plan(plan,(/nlat,nphi,nrc/),0, &
+                              0,1.0_GP, &
                               '.',FFTW_ESTIMATE,lmax)
 
 ! La grilla: los nodos de Gauss en theta los da SHTns
@@ -74,13 +74,13 @@
          END DO
          CALL fftp2d_vec_to_qst(plan,vr,vt,vp,q,s,t,MPI_COMM_WORLD)
          err(1) = 0.0_GP
-         DO k = 1,nz
+         DO k = 1,nrc
             err(1) = MAX(err(1),MAXVAL(ABS(q(:,k)-k*aq(lmsta:lmend))), &
                      MAXVAL(ABS(s(:,k)-k*as(lmsta:lmend))), &
                      MAXVAL(ABS(t(:,k)-k*at(lmsta:lmend))))
          END DO
 ! Síntesis desde los coeficientes exactos
-         DO k = 1,nz
+         DO k = 1,nrc
             q(:,k) = k*aq(lmsta:lmend)
             s(:,k) = k*as(lmsta:lmend)
             t(:,k) = k*at(lmsta:lmend)
@@ -111,7 +111,7 @@
       at = -aq
       as(1) = 0.0_GP
       at(1) = 0.0_GP
-      DO k = 1,nz
+      DO k = 1,nrc
          q(:,k) = k*aq(lmsta:lmend)
          s(:,k) = k*as(lmsta:lmend)
          t(:,k) = k*at(lmsta:lmend)
@@ -119,7 +119,7 @@
       CALL fftp2d_qst_to_vec(plan,q,s,t,vr,vt,vp,MPI_COMM_WORLD)
       CALL fftp2d_vec_to_qst(plan,vr,vt,vp,q,s,t,MPI_COMM_WORLD)
       err(1) = 0.0_GP
-      DO k = 1,nz
+      DO k = 1,nrc
          err(1) = MAX(err(1),MAXVAL(ABS(q(:,k)-k*aq(lmsta:lmend))), &
                   MAXVAL(ABS(s(:,k)-k*as(lmsta:lmend))), &
                   MAXVAL(ABS(t(:,k)-k*at(lmsta:lmend))))

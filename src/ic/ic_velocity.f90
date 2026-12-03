@@ -62,23 +62,34 @@ CONTAINS
     class    (icRead_v), intent   (in)          :: this
     class(EquationBase), intent(inout)          :: solver
     type   (GStateComp), intent(inout)          :: state(:)
-    integer                                     :: i
+    real   (kind=GP), pointer, dimension(:,:,:) :: R1,R2,R3
+    complex(kind=GP), pointer, dimension(:,:)   :: C1
+    logical                                     :: bret
 
     if ((stat .eq. 0).and.(solver%myrank_ .eq. 0)) then
       stop 'Cannot read files if starting a new run with stat=0'
     endif
+    call solver%workspace_%get_real_tmp(R1,bret)
+    call solver%workspace_%get_real_tmp(R2,bret)
+    call solver%workspace_%get_real_tmp(R3,bret)
+    call solver%workspace_%get_complex_tmp(C1,bret)
     select type (solver)
     class is (VelocityBase)
       tind = int(stat)
       WRITE(ext, fmtext) tind
-      do i = solver%VELOCITY,solver%VELOCITY+solver%nc_-1
-        call io_readc(1,solver%idir_,trim(solver%sstate_(i)),ext,solver%planio_,state(i)%ccomp)
-      end do
+      call io_read(1,solver%idir_,'vr',ext,solver%planio_,R1)
+      call io_read(1,solver%idir_,'vt',ext,solver%planio_,R2)
+      call io_read(1,solver%idir_,'vp',ext,solver%planio_,R3)
+      call vec_to_torpol(R1,R2,R3,C1,state(solver%VELOCITY)%ccomp)
+      call dlr(C1,state(solver%VELOCITY+1)%ccomp)
     class default
       error stop "This solver does not support velocity field ICs"
     end select
+    call solver%workspace_%free_real_tmp(R1)
+    call solver%workspace_%free_real_tmp(R2)
+    call solver%workspace_%free_real_tmp(R3)
+    call solver%workspace_%free_complex_tmp(C1)
   end subroutine init_readv
-
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !! Null velocity
@@ -98,7 +109,7 @@ CONTAINS
     select type (solver)
     class is (VelocityBase)
 !$omp parallel do private (lm)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             state(solver%VELOCITY  )%ccomp(lm,k) = 0.0_GP
             state(solver%VELOCITY+1)%ccomp(lm,k) = 0.0_GP
@@ -176,8 +187,8 @@ CONTAINS
     rcr = (/  4.73004074_GP,  7.85320462_GP, 10.99560784_GP, &
              14.13716549_GP, 17.27875966_GP, 20.42035225_GP, &
              23.56194490_GP, 26.70353756_GP /)
-    d  = z(nz-Cz)-z(1)
-    rm = (z(nz-Cz)+z(1))/2
+    d  = r(nr)-r(1)
+    rm = (r(nr)+r(1))/2
 
     ! W in C1, Z in the state
     C1 = 0.0_GP
@@ -204,8 +215,8 @@ CONTAINS
           az = REAL(az,KIND=GP)
        ENDIF
        IF ((lm.lt.lmsta).OR.(lm.gt.lmend)) CYCLE
-       DO k = 1,nz-Cz
-          x = (z(k)-z(1))/d-0.5_GP
+       DO k = 1,nr
+          x = (r(k)-r(1))/d-0.5_GP
           IF ( MODULO(kk,2) .eq. 1 ) THEN
              C1(lm,k) = C1(lm,k)+aw*(COSH(rm1*x)/COSH(0.5_GP*rm1)- &
                         COS(rm1*x)/COS(0.5_GP*rm1))
@@ -215,7 +226,7 @@ CONTAINS
           ENDIF
           state(solver%VELOCITY)%ccomp(lm,k) =                     &
                 state(solver%VELOCITY)%ccomp(lm,k)+                &
-                az*SIN(kk*pi*(z(k)-z(1))/d)
+                az*SIN(kk*pi*(r(k)-r(1))/d)
        END DO
     END DO
     END DO

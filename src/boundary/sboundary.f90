@@ -5,9 +5,9 @@
 !       modo l = 0 tiene valor, T_00 = sqrt(4 pi) valor (armónicos
 !       ortonormales); los demás valen cero.
 !   1 : flujo nulo, dT/dr = 0.
-! Solo cambian los puntos de las paredes, k = 1 y k = nz-Cz: las dos
+! Solo cambian los puntos de las paredes, k = 1 y k = nr: las dos
 ! condiciones forman un sistema de 2x2 para esos dos valores, con
-! las filas 1 y nz-Cz de la matriz de d/dr de FC-Gram si hay flujo
+! las filas 1 y nr de la matriz de d/dr de FC-Gram si hay flujo
 ! nulo (esa derivada usa todos los puntos, así que las dos paredes
 ! quedan acopladas).
 !======================================================================
@@ -42,7 +42,7 @@
       SUBROUTINE s_setup(this,planfc,bckind,bcval)
 !---------------------------------------------------------------------------
 !  Guarda en el plan el tipo y el valor de la condición de cada pared,
-! las filas 1 y nz-Cz de la matriz de d/dr (d1bor) y la inversa de la
+! las filas 1 y nr de la matriz de d/dr (d1bor) y la inversa de la
 ! matriz de 2x2 de las dos condiciones sobre los valores en las paredes
 ! (sbinv), que usa s_imposebc.
 !  ARGUMENTS:
@@ -52,7 +52,7 @@
 !    bcval  : valor del escalar en cada pared (tipo 0). [IN]
 !---------------------------------------------------------------------------
       USE fcgram
-      USE grid, ONLY: nz,Cz 
+      USE grid, ONLY: nr,nrc
       IMPLICIT NONE
  
       TYPE(BCPLAN), INTENT(INOUT)   :: this
@@ -63,7 +63,7 @@
       REAL(KIND=GP)                 :: a(2,2),det
       INTEGER                       :: n
 
-      n = nz-Cz
+      n = nr
       this%bcint  = s_parsebc(preprocess(bckind(1)))
       this%bcext  = s_parsebc(preprocess(bckind(2)))
       this%valint = bcval(1)
@@ -104,19 +104,19 @@
 !    this : 'this' instance of a BCPLAN. [IN]
 !    a    : escalar en (lm,r). [INOUT]
 !---------------------------------------------------------------------------
-      USE grid, ONLY: nz,Cz
+      USE grid, ONLY: nr,nrc
       USE mpivars
       USE kes
       USE var
       IMPLICIT NONE
 
       TYPE(BCPLAN), INTENT(IN) :: this
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: a
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: a
       COMPLEX(KIND=GP) :: b(2)
       INTEGER          :: lm,n
 
 
-      n = nz-Cz
+      n = nr
 !$omp parallel do private (b)
       DO lm = lmsta,lmend
          IF ( this%bcint .eq. 0 ) THEN

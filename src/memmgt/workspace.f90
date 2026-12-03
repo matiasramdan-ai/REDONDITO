@@ -4,7 +4,7 @@
 !
 ! En la cáscara los reales tienen la forma del espacio físico de sphp,
 ! (nlat,nphi,ksta:kend), y los complejos la del espacio espectral,
-! (lmsta:lmend,nz), de rango 2.
+! (lmsta:lmend,nrc), de rango 2.
 !
 ! GWorkspace assumes users never call allocate() themselves, always
 ! return arrays via free_*_tmp, and do not keep aliases to the arrays
@@ -163,7 +163,7 @@ CONTAINS
     ! Initialize Complex entries
     do i = 1, this%complex_size_
       ! Allocate the derived type contained array (and its device copy)
-      call galloc(this%complex_entries_(i)%array, lmsta, lmend, nz)
+      call galloc(this%complex_entries_(i)%array, lmsta, lmend, nrc)
       this%complex_entries_(i)%is_free = .TRUE.
     end do
 
@@ -387,7 +387,7 @@ CONTAINS
       
       ! Allocate the remaining arrays
       do i = this%complex_size_+1,this%complex_size_+num_new
-        call galloc(this%complex_entries_(i)%array, lmsta, lmend, nz)
+        call galloc(this%complex_entries_(i)%array, lmsta, lmend, nrc)
         this%complex_entries_(i)%is_free = .TRUE.
       end do
       this%ncurr_complexreserve_ = this%nreserve_
@@ -396,7 +396,7 @@ CONTAINS
       
       ! Have enough reserves left to fill:
       do i = this%complex_size_+1,this%complex_size_+num_new
-        call galloc(this%complex_entries_(i)%array, lmsta, lmend, nz)
+        call galloc(this%complex_entries_(i)%array, lmsta, lmend, nrc)
         this%complex_entries_(i)%is_free = .TRUE.
         this%ncurr_complexreserve_ = this%ncurr_complexreserve_ - 1
       end do
@@ -493,7 +493,7 @@ CONTAINS
       this%hreal_entries_(i)%is_free = .TRUE.
     end do
     do i = 1, this%hcomplex_size_
-      call galloc_host(this%hcomplex_entries_(i)%array, lmsta, lmend, nz)
+      call galloc_host(this%hcomplex_entries_(i)%array, lmsta, lmend, nrc)
       this%hcomplex_entries_(i)%is_free = .TRUE.
     end do
     write(*,*) 'Host pool initialized: ', num_hreal, ' Real and', &

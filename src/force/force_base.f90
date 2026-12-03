@@ -171,8 +171,8 @@ CONTAINS
     USE grid
     USE mpivars
     implicit none
-    complex(kind=GP), intent(inout), dimension(lmsta:lmend,nz) :: f
-    complex(kind=GP), intent   (in), dimension(lmsta:lmend,nz) :: fold,fnew
+    complex(kind=GP), intent(inout), dimension(lmsta:lmend,nrc) :: f
+    complex(kind=GP), intent   (in), dimension(lmsta:lmend,nrc) :: fold,fnew
     real   (kind=GP), intent   (in)                             :: rmp
     logical         , intent   (in)                             :: ondevice
     logical                                                     :: bsave

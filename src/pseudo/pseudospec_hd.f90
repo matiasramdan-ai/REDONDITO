@@ -5,7 +5,7 @@
 ! FC-Gram, el laplaciano angular, potencias de r, el operador D_l,
 ! el producto vectorial en el espacio físico, combinaciones
 ! lineales, el filtro radial y copias. Los campos están en (lm,r) o
-! en (lm,kz), con forma (lmsta:lmend,nz), o en el espacio físico,
+! en (lm,kr), con forma (lmsta:lmend,nrc), o en el espacio físico,
 ! con forma (nlat,nphi,ksta:kend). Hay que usar los módulos de
 ! sphp_mod.F90 y pseudospec_mod.f90 en cada programa que las llame.
 !
@@ -18,9 +18,9 @@
       SUBROUTINE derivr(a,b,p,esp)
 !-----------------------------------------------------------------
 !
-! Derivada radial de orden p de la matriz 'a' (z es el radio), en
+! Derivada radial de orden p de la matriz 'a' (r es el radio), en
 ! el espacio que indica esp: llama a derivr_r en (lm,r) o a
-! derivr_k en (lm,kz). Las derivadas angulares salen de SHTns, en
+! derivr_k en (lm,kr). Las derivadas angulares salen de SHTns, en
 ! la síntesis.
 !
 ! Parameters
@@ -28,7 +28,7 @@
 !     b   : at the output contains the derivative d^p a/dz^p, en el
 !           mismo espacio que a
 !     p   : orden de la derivada
-!     esp : espacio de a y b, 'r' para (lm,r) o 'k' para (lm,kz)
+!     esp : espacio de a y b, 'r' para (lm,r) o 'k' para (lm,kr)
 !
       USE fprecision
       USE commtypes
@@ -36,8 +36,8 @@
       USE mpivars
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER, INTENT(IN)          :: p
       CHARACTER(len=1), INTENT(IN) :: esp
 
@@ -60,12 +60,12 @@
       SUBROUTINE derivr_k(a,b,p)
 !-----------------------------------------------------------------
 !
-! Derivada radial de orden p de la matriz 'a' en (lm,kz):
-! multiplica por (i kz)**p (z es el radio).
+! Derivada radial de orden p de la matriz 'a' en (lm,kr):
+! multiplica por (i kr)**p (r es el radio).
 !
 ! Parameters
-!     a  : input matrix in (lm,kz)
-!     b  : at the output contains d^p a/dz^p, in (lm,kz)
+!     a  : input matrix in (lm,kr)
+!     b  : at the output contains d^p a/dz^p, in (lm,kr)
 !     p  : orden de la derivada
 !
       USE kes
@@ -75,8 +75,8 @@
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER, INTENT(IN) :: p
       COMPLEX(KIND=GP) :: ip
       INTEGER :: lm,k
@@ -88,9 +88,9 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
-            b(lm,k) = ip*kz(k)**p*a(lm,k)
+            b(lm,k) = ip*kr(k)**p*a(lm,k)
          END DO
       END DO
 
@@ -102,7 +102,7 @@
 !-----------------------------------------------------------------
 !
 ! Derivada radial de orden p de la matriz 'a' en (lm,r): ida a
-! (lm,kz) con FC-Gram, derivr_k y vuelta. La ida se hace sobre una
+! (lm,kr) con FC-Gram, derivr_k y vuelta. La ida se hace sobre una
 ! copia, así la entrada no cambia.
 !
 ! Parameters
@@ -118,8 +118,8 @@
       USE class_GWorkspace3D, ONLY: gws
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1
       INTEGER, INTENT(IN) :: p
       LOGICAL :: bret
@@ -140,7 +140,7 @@
 !
 ! Laplaciano angular de la matriz 'a': el laplaciano sobre la
 ! esfera de radio uno, que multiplica cada modo por -l(l+1). Vale
-! en (lm,r) y en (lm,kz), porque no depende de r. El laplaciano
+! en (lm,r) y en (lm,kr), porque no depende de r. El laplaciano
 ! horizontal es este dividido por r**2.
 !
 ! Parameters
@@ -153,8 +153,8 @@
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER :: lm,k
 
 #if defined(GHOST_GPU)
@@ -162,7 +162,7 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             b(lm,k) = -ell(lm)*(ell(lm)+1)*a(lm,k)
          END DO
@@ -176,7 +176,7 @@
 !-----------------------------------------------------------------
 !
 ! Multiplica la matriz 'a' en (lm,r) por r**p, con p entero
-! (z es el radio).
+! (r es el radio).
 !
 ! Parameters
 !     a  : input matrix
@@ -188,8 +188,8 @@
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER, INTENT(IN) :: p
       INTEGER :: lm,k
 
@@ -198,9 +198,9 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
-            b(lm,k) = z(k)**p*a(lm,k)
+            b(lm,k) = r(k)**p*a(lm,k)
          END DO
       END DO
 
@@ -223,7 +223,7 @@
 !
       USE fprecision
       USE mpivars
-      USE grid
+      USE grid, ONLY: nlat,nphi
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
@@ -255,9 +255,9 @@
 !-----------------------------------------------------------------
 !
 ! Operador D_l = d^2/dr^2 - l(l+1)/r**2 de la matriz 'a' en (lm,r)
-! (z es el radio): la parte radial con derivr y la angular con
+! (r es el radio): la parte radial con derivr y la angular con
 ! laplang y multr, sumadas con saxpby_c. Solo vale en (lm,r),
-! porque 1/r**2 no es diagonal en kz. Usa dos temporarios
+! porque 1/r**2 no es diagonal en kr. Usa dos temporarios
 ! complejos del pool (derivr usa uno, antes de pedir estos).
 !
 ! Parameters
@@ -270,8 +270,8 @@
       USE class_GWorkspace3D, ONLY: gws
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1,c2
       LOGICAL :: bret
 
@@ -292,7 +292,7 @@
 !-----------------------------------------------------------------
 !
 ! Computes z = ax + by for complex x, y. Vale en (lm,r) y en
-! (lm,kz). z puede ser el mismo arreglo que x o que y, porque la
+! (lm,kr). z puede ser el mismo arreglo que x o que y, porque la
 ! cuenta es punto a punto.
 !
 ! Parameters
@@ -301,13 +301,13 @@
 !     a, b  : constants
 !
       USE fprecision
-      USE grid, ONLY: nz
+      USE grid, ONLY: nrc
       USE mpivars
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: z
-      COMPLEX(KIND=GP), INTENT   (IN), DIMENSION(lmsta:lmend,nz) :: x,y
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: z
+      COMPLEX(KIND=GP), INTENT   (IN), DIMENSION(lmsta:lmend,nrc) :: x,y
       REAL   (KIND=GP), INTENT   (IN)                            :: a,b
       INTEGER                                                    :: lm,k
 
@@ -316,7 +316,7 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             z(lm,k) = a*x(lm,k) + b*y(lm,k)
          END DO
@@ -369,15 +369,15 @@
       SUBROUTINE fc_filter(a,esp)
 !-----------------------------------------------------------------
 !
-! Filters a field along z (the radius) using exponential tails,
-! with the formula a*exp(-alpha(2 kz/ N)**2p), en el espacio que
+! Filters a field along r (the radius) using exponential tails,
+! with the formula a*exp(-alpha(2 kr/ N)**2p), en el espacio que
 ! indica esp: llama a fc_filter_r en (lm,r) o a fc_filter_k en
-! (lm,kz). En los ángulos no hace falta: el no lineal se trunca en
+! (lm,kr). En los ángulos no hace falta: el no lineal se trunca en
 ! lmax, con la regla de 3/2 de la grilla.
 !
 ! Parameters
 !     a    : input/output array
-!     esp  : espacio de a, 'r' para (lm,r) o 'k' para (lm,kz)
+!     esp  : espacio de a, 'r' para (lm,r) o 'k' para (lm,kr)
 !
       USE fprecision
       USE commtypes
@@ -385,7 +385,7 @@
       USE mpivars
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: a
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: a
       CHARACTER(len=1), INTENT(IN) :: esp
 
       SELECT CASE (esp)
@@ -407,8 +407,8 @@
       SUBROUTINE fc_filter_k(a)
 !-----------------------------------------------------------------
 !
-! Filters a field in (lm,kz) along z (the radius) using exponential
-! tails, with the formula a*exp(-alpha(2 kz/ N)**2p).
+! Filters a field in (lm,kr) along r (the radius) using exponential
+! tails, with the formula a*exp(-alpha(2 kr/ N)**2p).
 !
 ! Parameters
 !     a    : input/output array
@@ -421,7 +421,7 @@
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: a
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: a
       DOUBLE PRECISION, PARAMETER  :: alpha=16*log(10d0), p=50d0
       INTEGER :: lm,k
 
@@ -430,9 +430,9 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
-            a(lm,k) = a(lm,k)*exp(-alpha*(2*kz(k)/nz/Dkz)**(2*p))
+            a(lm,k) = a(lm,k)*exp(-alpha*(2*kr(k)/nrc/Dkr)**(2*p))
          END DO
       END DO
 
@@ -443,7 +443,7 @@
       SUBROUTINE fc_filter_r(a)
 !-----------------------------------------------------------------
 !
-! Filters a field in (lm,r) along z (the radius): ida a (lm,kz)
+! Filters a field in (lm,r) along r (the radius): ida a (lm,kr)
 ! con FC-Gram, fc_filter_k y vuelta, en el mismo arreglo (el
 ! filtro se aplica en el lugar, así que no hace falta copia).
 !
@@ -457,7 +457,7 @@
       USE fft
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: a
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: a
 
       CALL fftp1d_real_to_complex_z(planfc,a,MPI_COMM_WORLD)
       CALL fc_filter_k(a)
@@ -471,7 +471,7 @@
 !-----------------------------------------------------------------
 !
 ! Copies the complex matrix 'a' into 'b', b = a. Vale en (lm,r) y
-! en (lm,kz).
+! en (lm,kr).
 !
       USE fprecision
       USE grid
@@ -479,8 +479,8 @@
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nz) :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT (IN), DIMENSION(lmsta:lmend,nrc) :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER :: lm,k
 
 #if defined(GHOST_GPU)
@@ -488,7 +488,7 @@
 #else
 !$omp parallel do private (lm)
 #endif
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             b(lm,k) = a(lm,k)
          END DO
@@ -506,7 +506,7 @@
 !       + |Z|^2] dr ,
 ! con C_m = 1 si m = 0 y 2 si m > 0 (armónicos ortonormales de
 ! SHTns, que guarda solo m >= 0), V = 4 pi (rext^3-rint^3)/3 y la
-! integral en r con la regla del trapecio (zwgt). Usa un temporario
+! integral en r con la regla del trapecio (rwgt). Usa un temporario
 ! complejo del pool. The output is only valid in the first node.
 !
 ! Parameters
@@ -524,7 +524,7 @@
       USE class_GWorkspace3D, ONLY: gws
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nz) :: pol,tor
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nrc) :: pol,tor
       DOUBLE PRECISION, INTENT(OUT) :: d
       COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1
       DOUBLE PRECISION  :: dloc
@@ -536,18 +536,18 @@
       CALL derivr(pol,c1,1,'r')
       ! (rext-rint)/V, para pasar de los pesos del promedio en r a
       ! la integral dividida por el volumen
-      tmp = 3*(z(nz-Cz)-z(1))/(4*pi*(z(nz-Cz)**3-z(1)**3))
+      tmp = 3*(r(nr)-r(1))/(4*pi*(r(nr)**3-r(1)**3))
       dloc = 0.0D0
 !$omp parallel do private (lm,cm,ll) reduction(+:dloc)
-      DO k = 1,nz-Cz
+      DO k = 1,nr
          DO lm = lmsta,lmend
             cm = 2.0_GP
             IF (emm(lm).eq.0) cm = 1.0_GP
             ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
             dloc = dloc+cm*ll*(ll*(REAL(pol(lm,k))**2+          &
-                   AIMAG(pol(lm,k))**2)/z(k)**2+REAL(c1(lm,k))**2+ &
+                   AIMAG(pol(lm,k))**2)/r(k)**2+REAL(c1(lm,k))**2+ &
                    AIMAG(c1(lm,k))**2+REAL(tor(lm,k))**2+         &
-                   AIMAG(tor(lm,k))**2)*zwgt(k)*tmp
+                   AIMAG(tor(lm,k))**2)*rwgt(k)*tmp
          END DO
       END DO
       CALL gws%free_complex_tmp(c1)
@@ -577,7 +577,7 @@
       USE grid
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: pol,tor
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: pol,tor
       REAL(KIND=GP), INTENT(IN) :: d
       DOUBLE PRECISION  :: tmp
       REAL(KIND=GP)     :: rmp
@@ -588,7 +588,7 @@
       rmp = sqrt(d/tmp)
 
 !$omp parallel do private (lm)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             pol(lm,k) = pol(lm,k)*rmp
             tor(lm,k) = tor(lm,k)*rmp
@@ -625,7 +625,7 @@
       USE class_GWorkspace3D, ONLY: gws
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nz)    :: pol,tor
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nrc)    :: pol,tor
       REAL(KIND=GP), INTENT(OUT), DIMENSION(nlat,nphi,ksta:kend) :: vr,vt,vp
       COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1,c2,c3
       REAL(KIND=GP)    :: ll
@@ -637,12 +637,12 @@
       CALL gws%get_complex_tmp(c3,bret)
       CALL derivr(pol,c2,1,'r')
 !$omp parallel do private (lm,ll)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
-            c1(lm,k) = ll*pol(lm,k)/z(k)**2
-            c2(lm,k) = c2(lm,k)/z(k)
-            c3(lm,k) = tor(lm,k)/z(k)
+            c1(lm,k) = ll*pol(lm,k)/r(k)**2
+            c2(lm,k) = c2(lm,k)/r(k)
+            c3(lm,k) = tor(lm,k)/r(k)
          END DO
       END DO
       CALL fftp2d_qst_to_vec(planfc,c1,c2,c3,vr,vt,vp,MPI_COMM_WORLD)
@@ -660,7 +660,7 @@
 ! W y Z en (lm,r) a partir de la velocidad en el espacio físico:
 ! analiza (u_r,u_theta,u_phi) con fftp2d_vec_to_qst y recupera
 ! W = r**2 Q/(l(l+1)) y Z = r T, con W = Z = 0 en l = 0 y en los
-! puntos de la continuación (k > nz-Cz). La entrada se destruye.
+! puntos de la continuación (k > nr). La entrada se destruye.
 ! Usa tres temporarios complejos del pool.
 !
 ! Parameters
@@ -680,7 +680,7 @@
       IMPLICIT NONE
 
       REAL(KIND=GP), INTENT(INOUT), DIMENSION(nlat,nphi,ksta:kend) :: vr,vt,vp
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz)    :: pol,tor
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc)    :: pol,tor
       COMPLEX(KIND=GP), POINTER, DIMENSION(:,:) :: c1,c2,c3
       REAL(KIND=GP)    :: ll
       INTEGER          :: k,lm
@@ -691,15 +691,15 @@
       CALL gws%get_complex_tmp(c3,bret)
       CALL fftp2d_vec_to_qst(planfc,vr,vt,vp,c1,c2,c3,MPI_COMM_WORLD)
 !$omp parallel do private (lm,ll)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
-            IF ((ell(lm).eq.0).OR.(k.gt.nz-Cz)) THEN
+            IF ((ell(lm).eq.0).OR.(k.gt.nr)) THEN
                pol(lm,k) = 0.0_GP
                tor(lm,k) = 0.0_GP
             ELSE
                ll = REAL(ell(lm)*(ell(lm)+1),KIND=GP)
-               pol(lm,k) = z(k)**2*c1(lm,k)/ll
-               tor(lm,k) = z(k)*c3(lm,k)
+               pol(lm,k) = r(k)**2*c1(lm,k)/ll
+               tor(lm,k) = r(k)*c3(lm,k)
             ENDIF
          END DO
       END DO

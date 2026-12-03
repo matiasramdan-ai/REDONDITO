@@ -15,9 +15,9 @@
 ! is utilized to eliminate Gibbs phenomenon.
 !
 ! Versión sphp, transformadas vectoriales: de un vector
-! (v_r,v_theta,v_phi)(theta,phi,z) a sus coeficientes (Q,S,T)(lm,z)
+! (v_r,v_theta,v_phi)(theta,phi,r) a sus coeficientes (Q,S,T)(lm,r)
 ! de SHTns, v = Q Y e_r + S r grad(Y) - T r x grad(Y), plano por
-! plano, y al revés. Usan el plan, la FFT en z y los cambios de
+! plano, y al revés. Usan el plan, la FFT en r y los cambios de
 ! reparto de sphp_sca.F90; el reparto es el mismo: por planos
 ! (ksta:kend) en el espacio físico y por lm (lmsta:lmend) en el
 ! espectral.
@@ -52,7 +52,7 @@
 ! the first two indices, plane by plane: from the components of a
 ! vector, (v_r,v_theta,v_phi), to its coefficients (Q,S,T), with
 ! v = Q Y e_r + S r grad(Y) - T r x grad(Y). If the input arrays
-! have shape (nlat,nphi,nz) the output arrays have shape (nlm,nz),
+! have shape (nlat,nphi,nrc) the output arrays have shape (nlm,nrc),
 ! con los lm en el orden de SHTns, after the transposition between
 ! tasks. The input data is destroyed during the computation.
 !
@@ -73,7 +73,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%z%n)    :: q,s,t
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%r%n)    :: q,s,t
       REAL(KIND=GP), INTENT(INOUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: vr,vt,vp
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
@@ -112,8 +112,8 @@
 ! SHTns, plane by plane, after the transposition between tasks:
 ! from the coefficients (Q,S,T) to the components of the vector,
 ! (v_r,v_theta,v_phi), with v = Q Y e_r + S r grad(Y) - T r x grad(Y).
-! If the input arrays have shape (nlm,nz), con los lm en el orden de
-! SHTns, the output arrays have shape (nlat,nphi,nz). The input data
+! If the input arrays have shape (nlm,nrc), con los lm en el orden de
+! SHTns, the output arrays have shape (nlat,nphi,nrc). The input data
 ! is not destroyed: los bloques se mandan directamente desde q, s y
 ! t, y SHqst_to_spat no cambia los coeficientes.
 !
@@ -134,7 +134,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%z%n) :: q,s,t 
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%r%n) :: q,s,t 
       REAL(KIND=GP), INTENT(OUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: vr,vt,vp
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm

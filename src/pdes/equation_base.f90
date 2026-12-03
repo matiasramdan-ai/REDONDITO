@@ -129,30 +129,34 @@ CONTAINS
     return
   end subroutine sync_host
 
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  !! Concrete method to write field states
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
-  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Concrete method to write field states. Each member of
-  !! the state is written as it is, in spectral space, with
-  !! the complex I/O plan (these are the files to restart a
-  !! run). The fields in physical space (velocity, vorticity)
-  !! are written by each solver in its own write_states.
-  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine write_states(this, uin, planio)
     use iovar
     use status
     use filefmt
+    use fft
+    use commtypes
     implicit none
 
     class (EquationBase), intent   (in)             :: this
     type    (GStateComp), intent(inout)             :: uin(:)
     type        (ioplan), intent   (in)             :: planio
-    integer                          :: nc
+    real       (kind=GP), pointer, dimension(:,:,:) :: R1
+    integer                          :: state_size,nc
+    logical                          :: bret
 
     WRITE(ext, fmtext) tind
-    do nc = 1,this%state_size()
-      call io_writec(1,this%odir_,trim(this%sstate_(nc)),ext,planio, &
-                     uin(nc)%ccomp)
+    call this%workspace_%get_real_tmp   (R1,bret)
+    state_size = this%state_size()
+    do nc = 1,state_size
+      call fftp2d_complex_to_real_xy(planfc,uin(nc)%ccomp,R1,MPI_COMM_WORLD)
+      call io_write(1,this%odir_,trim(this%sstate_(nc)),ext,planio,R1)
     end do
+    call this%workspace_%free_real_tmp   (R1)
+
   end subroutine write_states
 
 end module equationbase_mod

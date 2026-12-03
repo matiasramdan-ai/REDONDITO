@@ -145,7 +145,7 @@ CONTAINS
   !! en end_stage
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine dudt_impl(this, time, uin, uf, dt, dudt)
-    use grid, only: nz
+    use grid, only: nrc
     use mpivars
     use gdevice, only: gdev_active
     implicit none
@@ -179,7 +179,7 @@ CONTAINS
 #else
 !$omp parallel do private (lm)
 #endif
-    do k = 1,nz
+    do k = 1,nrc
        do lm = lmsta,lmend
           dtt(lm,k) = kappa*C1(lm,k)+ft(lm,k)
        end do

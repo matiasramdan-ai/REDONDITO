@@ -9,7 +9,7 @@
 !              dphi/dt = nu D_l phi ,   phi = D_l W
 !
 !              con D_l = d^2/dr^2 - l(l+1)/r^2. Al final de cada
-!              etapa, v_imposebc impone el no deslizamiento y deja W
+!              etapa, v_imposebc_fast impone el no deslizamiento y deja W
 !              en pol_.
 !
 !              State ordering is:
@@ -126,7 +126,7 @@ CONTAINS
     call setup_bc(this%vplanbc_,planfc,(/ vbcint,vbcext /),'v')
 
     ! Potencial poloidal W, que llena end_stage
-    call galloc(this%pol_, lmsta, lmend, nz)
+    call galloc(this%pol_, lmsta, lmend, nrc)
     this%pol_ = 0.0_GP
 
     ! Set I/O from inputfile data:
@@ -154,7 +154,7 @@ CONTAINS
   !! borde se imponen en end_stage
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine dudt_impl(this, time, uin, uf, dt, dudt)
-    use grid, only: nz
+    use grid, only: nrc
     use mpivars
     use gdevice, only: gdev_active
     implicit none
@@ -195,7 +195,7 @@ CONTAINS
 #else
 !$omp parallel do private (lm)
 #endif
-    do k = 1,nz
+    do k = 1,nrc
        do lm = lmsta,lmend
           dtor(lm,k) = nu*C1(lm,k)+ftor(lm,k)
           dphi(lm,k) = nu*C2(lm,k)+fphi(lm,k)
@@ -209,7 +209,8 @@ CONTAINS
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !! Al final de cada etapa: Z = 0 en las paredes, W a partir
   !! de phi con W = dW/dr = 0 (queda en pol_), y phi
-  !! recalculado como D_l W
+  !! recalculado como D_l W solo en los puntos 1, 2, N-1
+  !! y N, los únicos donde cambia
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine end_stage_impl(this, uout, o, norder)
     implicit none
@@ -218,7 +219,7 @@ CONTAINS
     type(GStateComp), intent(inout), target     :: uout(:)
     integer         , intent   (in)             :: o, norder
 
-    call v_imposebc(uout(this%VELOCITY)%ccomp,uout(this%VELOCITY+1)%ccomp, &
+    call v_imposebc_fast(uout(this%VELOCITY)%ccomp,uout(this%VELOCITY+1)%ccomp, &
              this%pol_)
   end subroutine end_stage_impl
 
@@ -241,20 +242,32 @@ CONTAINS
 
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Writes the states (Z, phi) in spectral space. La velocidad
-  !! y la vorticidad en el espacio físico, más adelante
+  !! Escribe la velocidad (u_r, u_theta, u_phi) en la grilla
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine write_states_impl(this, uin, planio)
     use iovar
+    use status
+    use filefmt
     implicit none
 
-    class   (HDSolver), intent   (in) :: this
-    type  (GStateComp), intent(inout) :: uin(:)
-    type      (ioplan), intent   (in) :: planio
+    class   (HDSolver), intent   (in)             :: this
+    type  (GStateComp), intent(inout)             :: uin(:)
+    type      (ioplan), intent   (in)             :: planio
+    real     (kind=GP), pointer, dimension(:,:,:) :: R1,R2,R3
+    logical                                       :: bret
 
-    call write_states(this, uin, planio)
+    WRITE(ext, fmtext) tind
+    call this%workspace_%get_real_tmp   (R1,bret)
+    call this%workspace_%get_real_tmp   (R2,bret)
+    call this%workspace_%get_real_tmp   (R3,bret)
+    call torpol_to_vec(this%pol_,uin(this%VELOCITY)%ccomp,R1,R2,R3)
+    call io_write(1,this%odir_,'vr',ext,planio,R1)
+    call io_write(1,this%odir_,'vt',ext,planio,R2)
+    call io_write(1,this%odir_,'vp',ext,planio,R3)
+    call this%workspace_%free_real_tmp   (R1)
+    call this%workspace_%free_real_tmp   (R2)
+    call this%workspace_%free_real_tmp   (R3)
   end subroutine write_states_impl
-
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   !! Copies W to the device

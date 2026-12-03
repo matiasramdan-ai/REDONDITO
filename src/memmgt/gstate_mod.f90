@@ -50,7 +50,7 @@ contains
     endif
     allocate( state(nc) )
     do i = 1,nc
-      call galloc( state(i)%ccomp, lmsta, lmend, nz )
+      call galloc( state(i)%ccomp, lmsta, lmend, nrc )
     end do
   end subroutine GState_alloc
 

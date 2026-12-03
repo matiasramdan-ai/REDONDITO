@@ -6,7 +6,7 @@
 !    f = sum_l a_l0 Y_l0 + sum_(m>0) 2 Re(a_lm Y_lm).
 ! Las dos direcciones pasan por fftp2d_real_to_complex_xy y
 ! fftp2d_complex_to_real_xy, con el campo multiplicado por k en el
-! plano k. Corre con cualquier cantidad de tareas hasta nz: cada
+! plano k. Corre con cualquier cantidad de tareas hasta nrc: cada
 ! una tiene sus planos en el espacio físico y sus lm en el
 ! espectral, y los errores son el máximo sobre todas.
 !=================================================================
@@ -18,8 +18,8 @@
       USE fcgram
       IMPLICIT NONE
 
-! Grilla angular de la regla de 3/2 y nz planos periódicos
-      INTEGER, PARAMETER :: lmax = 15, nz = 6
+! Grilla angular de la regla de 3/2 y nrc planos periódicos
+      INTEGER, PARAMETER :: lmax = 15, nrc = 6
       INTEGER, PARAMETER :: nlat = 3*(lmax+1)/2, nphi = 2*nlat
       INTEGER, PARAMETER :: nlm = (lmax+1)*(lmax+2)/2
       INTEGER, PARAMETER :: ncasos = 9
@@ -41,12 +41,12 @@
       CALL MPI_COMM_SIZE(MPI_COMM_WORLD,nprocs,ierr)
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
       CALL range(1,nlat/2+1,nprocs,myrank,ista,iend)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
-      ALLOCATE( f3(nlat,nphi,ksta:kend),b3(lmsta:lmend,nz) )
+      ALLOCATE( f3(nlat,nphi,ksta:kend),b3(lmsta:lmend,nrc) )
 
-      CALL fcgram_create_plan(plan,(/nlat,nphi,nz/),(/0,0,0/), &
-                              (/0,0,0/),(/1.0_GP,1.0_GP,1.0_GP/), &
+      CALL fcgram_create_plan(plan,(/nlat,nphi,nrc/),0, &
+                              0,1.0_GP, &
                               '.',FFTW_ESTIMATE,lmax)
 
 ! La grilla: los nodos de Gauss en theta los da SHTns
@@ -71,11 +71,11 @@
          END DO
          CALL fftp2d_real_to_complex_xy(plan,f3,b3,MPI_COMM_WORLD)
          err(1) = 0.0_GP
-         DO k = 1,nz
+         DO k = 1,nrc
             err(1) = MAX(err(1),MAXVAL(ABS(b3(:,k)-k*a(lmsta:lmend))))
          END DO
 ! Síntesis desde los coeficientes exactos
-         DO k = 1,nz
+         DO k = 1,nrc
             b3(:,k) = k*a(lmsta:lmend)
          END DO
          CALL fftp2d_complex_to_real_xy(plan,b3,f3,MPI_COMM_WORLD)
@@ -97,13 +97,13 @@
          a(1:lmax+1) = REAL(a(1:lmax+1),KIND=GP)
       ENDIF
       CALL MPI_BCAST(a,nlm,GC_COMPLEX,0,MPI_COMM_WORLD,ierr)
-      DO k = 1,nz
+      DO k = 1,nrc
          b3(:,k) = k*a(lmsta:lmend)
       END DO
       CALL fftp2d_complex_to_real_xy(plan,b3,f3,MPI_COMM_WORLD)
       CALL fftp2d_real_to_complex_xy(plan,f3,b3,MPI_COMM_WORLD)
       err(1) = 0.0_GP
-      DO k = 1,nz
+      DO k = 1,nrc
          err(1) = MAX(err(1),MAXVAL(ABS(b3(:,k)-k*a(lmsta:lmend))))
       END DO
       CALL MPI_REDUCE(err,emax,1,GC_REAL,MPI_MAX,0,MPI_COMM_WORLD,ierr)

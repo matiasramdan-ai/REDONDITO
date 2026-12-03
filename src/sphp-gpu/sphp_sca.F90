@@ -16,9 +16,9 @@
 !
 ! Versión sphp: la FFT 2D de FFTW en (x,y) está reemplazada por la
 ! transformada en armónicos esféricos de SHTns en (theta,phi),
-! plano por plano; la FFT en z sigue siendo la de FFTW, con
-! FC-Gram. El espacio físico es f(theta,phi,z), repartido entre
-! las tareas por planos (ksta:kend), y el espectral f(lm,kz),
+! plano por plano; la FFT en r sigue siendo la de FFTW, con
+! FC-Gram. El espacio físico es f(theta,phi,r), repartido entre
+! las tareas por planos (ksta:kend), y el espectral f(lm,kr),
 ! repartido por lm (lmsta:lmend). Todo sale normalizado: la ida y
 ! vuelta es la identidad. Los nombres de las rutinas y de los
 ! módulos son todavía los de SPECTER.
@@ -118,7 +118,7 @@
       SUBROUTINE fftp3d_exec_c2c_dev(plan,a,dir)
 !-----------------------------------------------------------------
 !
-! 1D complex transform along z, in place, on the device
+! 1D complex transform along r, in place, on the device
 !-----------------------------------------------------------------
       USE fprecision
       USE mpivars
@@ -127,7 +127,7 @@
       USE gdevice
       IMPLICIT NONE
       TYPE(FFTPLAN)   , INTENT(IN)            :: plan
-      COMPLEX(KIND=GP), INTENT(INOUT), TARGET :: a(lmsta:lmend,plan%nz)
+      COMPLEX(KIND=GP), INTENT(INOUT), TARGET :: a(lmsta:lmend,plan%nrc)
       INTEGER, INTENT(IN) :: dir
       INTEGER(C_INT) :: ier
 !$omp target data use_device_addr(a)
@@ -331,7 +331,7 @@
 !
 ! Exchange carr -> out of the device path, from the planes of each
 ! task to the lm of each task. The blocks received are contiguous
-! in out(lmsta:lmend,nz), so only the blocks sent are packed
+! in out(lmsta:lmend,nrc), so only the blocks sent are packed
 !-----------------------------------------------------------------
       USE fprecision
       USE mpivars
@@ -341,7 +341,7 @@
       IMPLICIT NONE
       TYPE(FFTPLAN)   , INTENT(IN)          :: plan
       COMPLEX(KIND=GP), INTENT(IN) , TARGET :: carr(plan%nlm,ksta:kend)
-      COMPLEX(KIND=GP), INTENT(OUT), TARGET :: out(lmsta:lmend,plan%nz)
+      COMPLEX(KIND=GP), INTENT(OUT), TARGET :: out(lmsta:lmend,plan%nrc)
       TYPE(MPI_Comm)  , INTENT(IN)          :: comm
       INTEGER :: r,ntot
 
@@ -364,7 +364,7 @@
 !
 ! Exchange in -> carr of the device path, from the lm of each task
 ! to the planes of each task. The blocks sent are contiguous in
-! in(lmsta:lmend,nz), so only the blocks received are unpacked
+! in(lmsta:lmend,nrc), so only the blocks received are unpacked
 !-----------------------------------------------------------------
       USE fprecision
       USE mpivars
@@ -373,7 +373,7 @@
       USE gdevice
       IMPLICIT NONE
       TYPE(FFTPLAN)   , INTENT(IN)          :: plan
-      COMPLEX(KIND=GP), INTENT(IN) , TARGET :: in(lmsta:lmend,plan%nz)
+      COMPLEX(KIND=GP), INTENT(IN) , TARGET :: in(lmsta:lmend,plan%nrc)
       COMPLEX(KIND=GP), INTENT(OUT), TARGET :: carr(plan%nlm,ksta:kend)
       TYPE(MPI_Comm)  , INTENT(IN)          :: comm
       INTEGER :: r,ntot
@@ -392,27 +392,27 @@
       END SUBROUTINE fftp3d_exchange_bwd
 
 !*****************************************************************
-      SUBROUTINE fftp3d_cont_z_dev(nz,C,d,dir,a)
+      SUBROUTINE fftp3d_cont_z_dev(nrc,C,d,dir,a)
 !-----------------------------------------------------------------
 !
-! FC-Gram continuation along z on the device, with the same
+! FC-Gram continuation along r on the device, with the same
 ! operations as the host loop in fftp1d_real_to_complex_z
 !-----------------------------------------------------------------
       USE fprecision
       USE mpivars
       IMPLICIT NONE
-      INTEGER         , INTENT(IN)    :: nz,C,d
+      INTEGER         , INTENT(IN)    :: nrc,C,d
       DOUBLE PRECISION, INTENT(IN)    :: dir(C,d)
-      COMPLEX(KIND=GP), INTENT(INOUT) :: a(lmsta:lmend,nz)
+      COMPLEX(KIND=GP), INTENT(INOUT) :: a(lmsta:lmend,nrc)
       INTEGER :: l,ii,jj
 !$omp target teams distribute parallel do collapse(2)
       DO ii = 1,C
          DO l = lmsta,lmend
-            a(l,nz-C+ii) = dir(ii,1)*a(l,nz-C-d+1) +              &
+            a(l,nrc-C+ii) = dir(ii,1)*a(l,nrc-C-d+1) +              &
                            dir(C-ii+1,1)*a(l,d)
             DO jj = 2,d
-               a(l,nz-C+ii) = a(l,nz-C+ii) +                      &
-                              dir(ii,jj)*a(l,nz-C-d+jj) +         &
+               a(l,nrc-C+ii) = a(l,nrc-C+ii) +                      &
+                              dir(ii,jj)*a(l,nrc-C-d+jj) +         &
                               dir(C-ii+1,jj)*a(l,d-jj+1)
             END DO
          END DO
@@ -420,24 +420,24 @@
       END SUBROUTINE fftp3d_cont_z_dev
 
 !*****************************************************************
-      SUBROUTINE fftp3d_norm_z_dev(nz,a)
+      SUBROUTINE fftp3d_norm_z_dev(nrc,a)
 !-----------------------------------------------------------------
 !
-! Normalization of the forward transform along z on the device, as
-! in the host path. It multiplies by tmp = 1/nz: the division of a
+! Normalization of the forward transform along r on the device, as
+! in the host path. It multiplies by tmp = 1/nrc: the division of a
 ! complex number has no device implementation in amdflang (the
 ! link fails with an undefined __divdc3)
 !-----------------------------------------------------------------
       USE fprecision
       USE mpivars
       IMPLICIT NONE
-      INTEGER         , INTENT(IN)    :: nz
-      COMPLEX(KIND=GP), INTENT(INOUT) :: a(lmsta:lmend,nz)
+      INTEGER         , INTENT(IN)    :: nrc
+      COMPLEX(KIND=GP), INTENT(INOUT) :: a(lmsta:lmend,nrc)
       REAL(KIND=GP)   :: tmp
       INTEGER :: l,k
-      tmp = 1.0_GP/REAL(nz,KIND=GP)
+      tmp = 1.0_GP/REAL(nrc,KIND=GP)
 !$omp target teams distribute parallel do collapse(2)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO l = lmsta,lmend
             a(l,k) = a(l,k)*tmp
          END DO
@@ -479,14 +479,14 @@
 !-----------------------------------------------------------------
 ! Creates the plans in each node: the SHTns plan for the 2D
 ! transform in (theta,phi), also enabled for the device, the host
-! (FFTW) and device (hipFFT) plans for the FFT in z, and the
+! (FFTW) and device (hipFFT) plans for the FFT in r, and the
 ! shared device-resident buffers of the exchange. The device of
 ! the task must be selected before (device_init).
 !
 ! Parameters
 !     plan   : contains the parallel 3D plan [OUT]
 !     n      : the size of the dimensions of the input array,
-!              (nlat,nphi,nz) [IN]
+!              (nlat,nphi,nrc) [IN]
 !     fftdir : the direction of the Fourier transform [IN]
 !              FFTW_FORWARD or FFTW_REAL_TO_COMPLEX (-1)
 !              FFTW_BACKWARD or FFTW_COMPLEX_TO_REAL (+1)
@@ -546,7 +546,7 @@
                          fftdir,FFTW_ESTIMATE)
       plan%nlat = n(1)
       plan%nphi = n(2)
-      plan%nz   = n(3)
+      plan%nrc   = n(3)
       plan%nlm  = (lmax+1)*(lmax+2)/2
       plan%lmax = lmax
       ALLOCATE( plan%itype1(0:nprocs-1) )
@@ -557,8 +557,8 @@
 ! Device plans. The 2D transform is done by the SHTns plan itself,
 ! enabled for the device of the task (cushtns_init_gpu), which puts
 ! its tables on the device for the cu_* transforms. hipFFT takes the
-! dimensions in C order: the 1D plan transforms along z, the second
-! dimension of ccarr(lmsta:lmend,nz), in place, with stride nb
+! dimensions in C order: the 1D plan transforms along r, the second
+! dimension of ccarr(lmsta:lmend,nrc), in place, with stride nb
 ! between elements and 1 between transforms, as the FFTW plan.
       nlm   = (lmax+1)*(lmax+2)/2
       nk    = kend-ksta+1
@@ -682,10 +682,10 @@
 ! blocks of the 3D matrix between processors. The data 
 ! types are used to transpose the matrix during the FFT.
 !
-! Versión sphp: la matriz es (lm,z). Antes de la transposición,
+! Versión sphp: la matriz es (lm,r). Antes de la transposición,
 ! cada tarea tiene los nlm coeficientes de sus planos,
 ! carr1(nlm,ksta:kend); después, todos los planos de sus lm,
-! out(lmsta:lmend,nz). Los bloques se arman con block3d, con la
+! out(lmsta:lmend,nrc). Los bloques se arman con block3d, con la
 ! dimensión del medio de largo 1.
 !
 ! Parameters
@@ -718,7 +718,7 @@
                      ksta,kend,GC_COMPLEX,itemp1)
          itype1(irank) = itemp1
       END DO
-! itype2(krank): en out(lmsta:lmend,nz), mis lm en los planos de la
+! itype2(krank): en out(lmsta:lmend,nrc), mis lm en los planos de la
 ! tarea krank
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
       DO krank = 0,nprocs-1
@@ -736,15 +736,15 @@
 !-----------------------------------------------------------------
 ! Computes the 3D transform in parallel: the 2D spherical harmonic
 ! transform with SHTns, the transposition between tasks and the
-! FFT in z. If the input is non-periodic in z FC-Gram periodic
+! FFT in r. If the input is non-periodic in r FC-Gram periodic
 ! extensions are appropriately computed. If the input is
-! f(theta,phi,z) the output is f(lm,kz), normalized. The input
+! f(theta,phi,r) the output is f(lm,kr), normalized. The input
 ! data is destroyed during the computation.
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : real input array f(theta,phi,z) [INOUT]
-!     out  : complex output array f(lm,kz) [OUT]
+!     in   : real input array f(theta,phi,r) [INOUT]
+!     out  : complex output array f(lm,kr) [OUT]
 !     comm : the MPI communicator (handle) [IN]
 !-----------------------------------------------------------------
 
@@ -756,7 +756,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%z%n) :: out
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%r%n) :: out
       REAL(KIND=GP), INTENT(INOUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: in
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
@@ -772,7 +772,7 @@
 !-----------------------------------------------------------------
 ! Computes the 2D spherical harmonic transform with SHTns in the
 ! first two indices, plane by plane. If the input has shape
-! (nlat,nphi,nz) the output's shape is (nlm,nz), con los lm en el
+! (nlat,nphi,nrc) the output's shape is (nlm,nrc), con los lm en el
 ! orden de SHTns, after the transposition between tasks. Con los
 ! armónicos ortonormales no hay que normalizar. The input data is
 ! destroyed during the computation.
@@ -781,8 +781,8 @@
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : real input array f(theta,phi,z) [INOUT]
-!     out  : complex output array f(lm,z) [OUT]
+!     in   : real input array f(theta,phi,r) [INOUT]
+!     out  : complex output array f(lm,r) [OUT]
 !     comm : the MPI communicator (handle) [IN]
 !-----------------------------------------------------------------
 
@@ -799,7 +799,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%z%n)    :: out
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%r%n)    :: out
       REAL(KIND=GP), INTENT(INOUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: IN
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
@@ -845,7 +845,7 @@
       CALL fftp3d_redist_k_to_lm(plan,plan%planrc%carr1,out,comm)
 !
 ! La transposición local de SPECTER no hace falta: los bloques
-! llegan en el orden (lm,z) de out
+! llegan en el orden (lm,r) de out
       ENDIF
       CALL GTStop(htot); tottime = tottime + GTGetTime(htot)
 
@@ -856,9 +856,9 @@
       SUBROUTINE fftp1d_real_to_complex_z(plan,inout,comm)
 !-----------------------------------------------------------------
 ! Computes the 1D forward FFT along the second index of the input
-! array, (lm,z). In the case the input array is non-periodic, a
+! array, (lm,r). In the case the input array is non-periodic, a
 ! suitable FC-Gram periodic extension is computed. The operation is
-! performed inplace. El resultado se divide por nz, como el
+! performed inplace. El resultado se divide por nrc, como el
 ! análisis de SHTns: los coeficientes son los del campo y la ida y
 ! vuelta es la identidad, sin normalizar después. On the device
 ! path (gdev_active) the continuation, the FFT and the
@@ -866,7 +866,7 @@
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : contains f(lm,z) as input and returns f(lm,kz) [INOUT]
+!     in   : contains f(lm,r) as input and returns f(lm,kr) [INOUT]
 !     comm : the MPI communicator (handle) [IN]
 !-----------------------------------------------------------------
 
@@ -881,25 +881,25 @@
       IMPLICIT NONE
 
       TYPE(FCPLAN), INTENT(IN) :: plan
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%z%n) :: inout
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%r%n) :: inout
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
 
       INTEGER :: n,C,d
       INTEGER :: ii,jj
 
-      n = plan%z%n
-      C = plan%z%C
-      d = plan%z%d
+      n = plan%r%n
+      C = plan%r%C
+      d = plan%r%d
 
       CALL GTStart(htot)
 
       IF (gdev_active) THEN
 !
-! Device path: FC-Gram continuation, 1D FFT along z and
+! Device path: FC-Gram continuation, 1D FFT along r and
 ! normalization on the device
 !
          CALL GTStart(hcont)
-         IF (C .gt. 0) CALL fftp3d_cont_z_dev(n,C,d,plan%z%dir,inout)
+         IF (C .gt. 0) CALL fftp3d_cont_z_dev(n,C,d,plan%r%dir,inout)
          CALL GTStop(hcont); conttime = conttime + GTGetTime(hcont)
          CALL GTStart(hfft)
          CALL fftp3d_exec_c2c_dev(plan%planrc,inout,GFFT_FORWARD)
@@ -912,16 +912,16 @@
 !
       CALL GTStart(hcont)
 
-      IF (plan%z%C .ge. 0) THEN
+      IF (plan%r%C .ge. 0) THEN
       DO ii=1,C
-         inout(:,n-C+ii) = plan%z%dir(ii,1)*inout(:,n-C-d+1) +&
-                           plan%z%dir(C-ii+1,1)*inout(:,d)
+         inout(:,n-C+ii) = plan%r%dir(ii,1)*inout(:,n-C-d+1) +&
+                           plan%r%dir(C-ii+1,1)*inout(:,d)
       ENDDO
       DO jj=2,d
          DO ii=1,C
             inout(:,n-C+ii) = inout(:,n-C+ii) +&
-                              plan%z%dir(ii,jj)*inout(:,n-C-d+jj) +&
-                              plan%z%dir(C-ii+1,jj)*inout(:,d-jj+1)
+                              plan%r%dir(ii,jj)*inout(:,n-C-d+jj) +&
+                              plan%r%dir(C-ii+1,jj)*inout(:,d-jj+1)
          ENDDO
       ENDDO
       ENDIF
@@ -948,15 +948,15 @@
       SUBROUTINE fftp3d_complex_to_real(plan,in,out,comm)
 !-----------------------------------------------------------------
 ! Computes the 3D inverse transform in parallel: the inverse FFT in
-! z, the transposition between tasks and the inverse 2D spherical
-! harmonic transform with SHTns. If the input is f(lm,kz) the
-! output is f(theta,phi,z). The input data is destroyed during the
-! computation (the FFT in z is done in place).
+! r, the transposition between tasks and the inverse 2D spherical
+! harmonic transform with SHTns. If the input is f(lm,kr) the
+! output is f(theta,phi,r). The input data is destroyed during the
+! computation (the FFT in r is done in place).
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : complex input array f(lm,kz) [INOUT]
-!     out  : real output array f(theta,phi,z) [OUT]
+!     in   : complex input array f(lm,kr) [INOUT]
+!     out  : real output array f(theta,phi,r) [OUT]
 !     comm : the MPI communicator (handle) [IN]
 !
 !-----------------------------------------------------------------
@@ -969,7 +969,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%z%n) :: in 
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%r%n) :: in 
       REAL(KIND=GP), INTENT(OUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: out
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
@@ -985,8 +985,8 @@
 !-----------------------------------------------------------------
 ! Computes the inverse 2D spherical harmonic transform with SHTns,
 ! plane by plane, after the transposition between tasks. If the
-! input has shape (nlm,nz), con los lm en el orden de SHTns, the
-! output's shape is (nlat,nphi,nz). The input data is not
+! input has shape (nlm,nrc), con los lm en el orden de SHTns, the
+! output's shape is (nlat,nphi,nrc). The input data is not
 ! destroyed: los bloques se mandan directamente desde in, y
 ! SH_to_spat no cambia los coeficientes.
 ! On the device path (gdev_active) the exchange and the transform
@@ -994,8 +994,8 @@
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : complex input array f(lm,z) [IN]
-!     out  : real output array f(theta,phi,z) [OUT]
+!     in   : complex input array f(lm,r) [IN]
+!     out  : real output array f(theta,phi,r) [OUT]
 !     comm : the MPI communicator (handle) [IN]
 !-----------------------------------------------------------------
 
@@ -1012,7 +1012,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%z%n) :: in 
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%r%n) :: in 
       REAL(KIND=GP), INTENT(OUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: out
 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
@@ -1041,7 +1041,7 @@
       ELSE
 !
 ! Host path (sphp). La transposición local de SPECTER no hace
-! falta: in ya está en el orden (lm,z) en que se mandan los bloques
+! falta: in ya está en el orden (lm,r) en que se mandan los bloques
 !
 ! Transposes the result between nodes using strip mining when
 ! nstrip>1 (rreddy@psc.edu). Cada tarea manda a las otras, desde in,
@@ -1068,13 +1068,13 @@
       SUBROUTINE fftp1d_complex_to_real_z(plan,inout,comm)
 !-----------------------------------------------------------------
 ! Computes the 1D backward FFT along the second index of the input
-! array, (lm,kz). The operation is performed inplace. No normaliza:
+! array, (lm,kr). The operation is performed inplace. No normaliza:
 ! la normalización la hace la directa. On the device path
 ! (gdev_active) the FFT runs on the device.
 !
 ! Parameters
 !     plan : the FCPLAN plan (see fcgram_mod.f90) [IN]
-!     in   : f(lm,kz) at input, f(lm,z) at output [INOUT]
+!     in   : f(lm,kr) at input, f(lm,r) at output [INOUT]
 !     comm : the MPI communicator (handle) [IN]
 !-----------------------------------------------------------------
 
@@ -1089,7 +1089,7 @@
       IMPLICIT NONE
 
       TYPE(FCPLAN), INTENT(IN) :: plan
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%z%n) :: inout 
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,plan%r%n) :: inout 
       TYPE(MPI_Comm)   , INTENT(IN)            :: comm
 
       INTEGER :: i,j,k
@@ -1098,7 +1098,7 @@
       CALL GTStart(hfft)
       IF (gdev_active) THEN
 !
-! Device path: 1D FFT along z on the device
+! Device path: 1D FFT along r on the device
 !
          CALL fftp3d_exec_c2c_dev(plan%plancr,inout,GFFT_INVERSE)
       ELSE
@@ -1214,7 +1214,7 @@
 !-----------------------------------------------------------------
 ! Transposes the coefficients between nodes, from the planes of
 ! each node to the lm of each node: if the input has shape
-! (nlm,ksta:kend) the output's shape is (lmsta:lmend,nz). Es el
+! (nlm,ksta:kend) the output's shape is (lmsta:lmend,nrc). Es el
 ! cambio de reparto de la transformada directa; con una sola tarea
 ! es una copia. Se manda con itype1 y se recibe con itype2 (see
 ! fftp3d_create_block).
@@ -1236,7 +1236,7 @@
       TYPE(FCPLAN), INTENT(IN) :: plan
 
       COMPLEX(KIND=GP), INTENT(IN), DIMENSION(plan%planrc%nlm,ksta:kend) :: in
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%z%n) :: out
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,plan%r%n) :: out
 
       TYPE(MPI_Request), DIMENSION(0:nprocs-1) :: ireq1,ireq2
       TYPE(MPI_Status)                         :: istatus
@@ -1281,7 +1281,7 @@
 !-----------------------------------------------------------------
 ! Transposes the coefficients between nodes, from the lm of each
 ! node to the planes of each node: if the input has shape
-! (lmsta:lmend,nz) the output's shape is (nlm,ksta:kend). Es el
+! (lmsta:lmend,nrc) the output's shape is (nlm,ksta:kend). Es el
 ! cambio de reparto de la transformada inversa, el camino de
 ! fftp3d_redist_k_to_lm al revés: se manda con itype2 y se recibe con
 ! itype1 (see fftp3d_create_block).
@@ -1302,7 +1302,7 @@
 
       TYPE(FCPLAN), INTENT(IN) :: plan
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%z%n) :: in
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%r%n) :: in
       COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(plan%plancr%nlm,ksta:kend) :: out
 
       TYPE(MPI_Request), DIMENSION(0:nprocs-1) :: ireq1,ireq2

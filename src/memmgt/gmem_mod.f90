@@ -25,7 +25,7 @@
 ! updates are no-ops. Rank 3 arrays take the bounds (n1,n2,l3:u3),
 ! matching the (nlat,nphi,ksta:kend) layout of the physical space of
 ! sphp, and complex rank 2 arrays the bounds (l1:u1,n2), matching
-! the (lmsta:lmend,nz) layout of its spectral space.
+! the (lmsta:lmend,nrc) layout of its spectral space.
 !
 ! 2026 Pablo D. Mininni
 !      Department of Physics,

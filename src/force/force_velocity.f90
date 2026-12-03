@@ -78,7 +78,7 @@ CONTAINS
     select type (solver)
     class is (VelocityBase)
 !$omp parallel do private (lm)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             state(solver%VELOCITY  )%ccomp(lm,k) = 0.0_GP
             state(solver%VELOCITY+1)%ccomp(lm,k) = 0.0_GP
@@ -156,8 +156,8 @@ CONTAINS
     rcr = (/  4.73004074_GP,  7.85320462_GP, 10.99560784_GP, &
              14.13716549_GP, 17.27875966_GP, 20.42035225_GP, &
              23.56194490_GP, 26.70353756_GP /)
-    d  = z(nz-Cz)-z(1)
-    rm = (z(nz-Cz)+z(1))/2
+    d  = r(nr)-r(1)
+    rm = (r(nr)+r(1))/2
 
     ! F_W in C1, F_Z in the state
     C1 = 0.0_GP
@@ -184,8 +184,8 @@ CONTAINS
           az = REAL(az,KIND=GP)
        ENDIF
        IF ((lm.lt.lmsta).OR.(lm.gt.lmend)) CYCLE
-       DO k = 1,nz-Cz
-          x = (z(k)-z(1))/d-0.5_GP
+       DO k = 1,nr
+          x = (r(k)-r(1))/d-0.5_GP
           IF ( MODULO(kk,2) .eq. 1 ) THEN
              C1(lm,k) = C1(lm,k)+aw*(COSH(rm1*x)/COSH(0.5_GP*rm1)- &
                         COS(rm1*x)/COS(0.5_GP*rm1))
@@ -195,7 +195,7 @@ CONTAINS
           ENDIF
           state(solver%VELOCITY)%ccomp(lm,k) =                     &
                 state(solver%VELOCITY)%ccomp(lm,k)+                &
-                az*SIN(kk*pi*(z(k)-z(1))/d)
+                az*SIN(kk*pi*(r(k)-r(1))/d)
        END DO
     END DO
     END DO
@@ -229,12 +229,15 @@ CONTAINS
     use status
     use filefmt
     use commtypes
+    use boundary
     implicit none
 
     class(shuffleupdt_fv), intent(inout)           :: this
     class     (forceBase), intent   (in)           :: force
     class  (EquationBase), intent(inout)           :: solver
     type     (GStateComp), intent(inout)           :: state(:)
+    complex     (kind=GP), pointer, dimension(:,:)   :: C1
+    real        (kind=GP), pointer, dimension(:,:,:) :: R1,R2,R3
     integer                                        :: lm,k
     logical                                        :: bret
 
@@ -248,10 +251,24 @@ CONTAINS
          timef = fstep
       else                    ! Read previous forcing state
         write(ext, fmtext) tind
-        call io_readc(1,solver%idir_,'fZold',ext,solver%planio_,this%ftold_)
-        call io_readc(1,solver%idir_,'fphiold',ext,solver%planio_,this%fpold_)
-        call io_readc(1,solver%idir_,'fZnew',ext,solver%planio_,this%ftnew_)
-        call io_readc(1,solver%idir_,'fphinew',ext,solver%planio_,this%fpnew_)
+        call solver%workspace_%get_complex_tmp(C1,bret)
+        call solver%workspace_%get_real_tmp(R1,bret)
+        call solver%workspace_%get_real_tmp(R2,bret)
+        call solver%workspace_%get_real_tmp(R3,bret)
+        call io_read(1,solver%idir_,'fvrold',ext,solver%planio_,R1)
+        call io_read(1,solver%idir_,'fvtold',ext,solver%planio_,R2)
+        call io_read(1,solver%idir_,'fvpold',ext,solver%planio_,R3)
+        call vec_to_torpol(R1,R2,R3,C1,this%ftold_)
+        call dlr(C1,this%fpold_)
+        call io_read(1,solver%idir_,'fvrnew',ext,solver%planio_,R1)
+        call io_read(1,solver%idir_,'fvtnew',ext,solver%planio_,R2)
+        call io_read(1,solver%idir_,'fvpnew',ext,solver%planio_,R3)
+        call vec_to_torpol(R1,R2,R3,C1,this%ftnew_)
+        call dlr(C1,this%fpnew_)
+        call solver%workspace_%free_complex_tmp(C1)
+        call solver%workspace_%free_real_tmp(R1)
+        call solver%workspace_%free_real_tmp(R2)
+        call solver%workspace_%free_real_tmp(R3)
         call gupdate_to(this%ftold_) ! Device copies (no-ops in host builds)
         call gupdate_to(this%fpold_)
         call gupdate_to(this%ftnew_)
@@ -269,14 +286,14 @@ CONTAINS
         ! device copies in offload builds)
         call gupdate_from(state(solver%VELOCITY  )%ccomp)
         call gupdate_from(state(solver%VELOCITY+1)%ccomp)
-        do k = 1,nz
+        do k = 1,nrc
           do lm = lmsta,lmend
             this%ftold_(lm,k) = state(solver%VELOCITY  )%ccomp(lm,k)
             this%fpold_(lm,k) = state(solver%VELOCITY+1)%ccomp(lm,k)
           end do
         end do
         call force%init_GForce(solver,state)     ! Creates a new forcing
-        do k = 1,nz                     ! Copies the new forcing to fnew
+        do k = 1,nrc                     ! Copies the new forcing to fnew
           do lm = lmsta,lmend
             this%ftnew_(lm,k) = state(solver%VELOCITY  )%ccomp(lm,k)
             this%fpnew_(lm,k) = state(solver%VELOCITY+1)%ccomp(lm,k)
@@ -294,15 +311,29 @@ CONTAINS
       error stop "This solver does not support velocity forcing"
     end select
 
-    ! If we just wrote binary files, we save the force state, in
-    ! spectral space as the states of the solver
+    ! If we just wrote binary files, we save the force state
     if ((timet.eq.0).and.(bench.eq.0)) then
       write(ext, fmtext) tind
-      call io_writec(1,solver%odir_,'fZold',ext,solver%planio_,this%ftold_)
-      call io_writec(1,solver%odir_,'fphiold',ext,solver%planio_,this%fpold_)
-      call io_writec(1,solver%odir_,'fZnew',ext,solver%planio_,this%ftnew_)
-      call io_writec(1,solver%odir_,'fphinew',ext,solver%planio_,this%fpnew_)
+      call solver%workspace_%get_complex_tmp(C1,bret)
+      call solver%workspace_%get_real_tmp(R1,bret)
+      call solver%workspace_%get_real_tmp(R2,bret)
+      call solver%workspace_%get_real_tmp(R3,bret)
+      call invDl(this%fpold_,C1)
+      call torpol_to_vec(C1,this%ftold_,R1,R2,R3)
+      call io_write(1,solver%odir_,'fvrold',ext,solver%planio_,R1)
+      call io_write(1,solver%odir_,'fvtold',ext,solver%planio_,R2)
+      call io_write(1,solver%odir_,'fvpold',ext,solver%planio_,R3)
+      call invDl(this%fpnew_,C1)
+      call torpol_to_vec(C1,this%ftnew_,R1,R2,R3)
+      call io_write(1,solver%odir_,'fvrnew',ext,solver%planio_,R1)
+      call io_write(1,solver%odir_,'fvtnew',ext,solver%planio_,R2)
+      call io_write(1,solver%odir_,'fvpnew',ext,solver%planio_,R3)
+      call solver%workspace_%free_complex_tmp(C1)
+      call solver%workspace_%free_real_tmp(R1)
+      call solver%workspace_%free_real_tmp(R2)
+      call solver%workspace_%free_real_tmp(R3)
     endif
+
   end subroutine update_shufflefv
 
 

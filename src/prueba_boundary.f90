@@ -1,6 +1,6 @@
 !=================================================================
 ! Prueba de boundary en la cáscara 0.5 < r < 1.5, con lmax = 7,
-! nz = 128 y FC-Gram en r (C = 25, d = 5, tablas de SPECTER).
+! nrc = 128 y FC-Gram en r (C = 25, d = 5, tablas de SPECTER).
 ! setup_bc arma las matrices B_l con no deslizamiento en las dos
 ! paredes, y v_imposebc se aplica a lo que dejaría una etapa:
 !   Z = c_lm (1 + exp(r) sin(3r)), que no se anula en las paredes;
@@ -44,22 +44,22 @@
       CALL MPI_COMM_SIZE(MPI_COMM_WORLD,nprocs,ierr)
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
       CALL iniciar(7,128)
-      n = nz-Cz
-      r1 = z(1)
-      r2 = z(n)
+      n = nr
+      r1 = r(1)
+      r2 = r(n)
       bck(1) = 'noslip'
       bck(2) = 'noslip'
       CALL setup_bc(bcp,planfc,bck,'v')
-      ALLOCATE( z0(lmsta:lmend,nz),w0(lmsta:lmend,nz),f0(lmsta:lmend,nz) )
-      ALLOCATE( tor(lmsta:lmend,nz),fi(lmsta:lmend,nz) )
-      ALLOCATE( pol(lmsta:lmend,nz),pol2(lmsta:lmend,nz),d1(n,n) )
-      ALLOCATE( fs(lmsta:lmend,nz),tor3(lmsta:lmend,nz) )
-      ALLOCATE( fi3(lmsta:lmend,nz),pol3(lmsta:lmend,nz) )
-      DO k = 1,nz
+      ALLOCATE( z0(lmsta:lmend,nrc),w0(lmsta:lmend,nrc),f0(lmsta:lmend,nrc) )
+      ALLOCATE( tor(lmsta:lmend,nrc),fi(lmsta:lmend,nrc) )
+      ALLOCATE( pol(lmsta:lmend,nrc),pol2(lmsta:lmend,nrc),d1(n,n) )
+      ALLOCATE( fs(lmsta:lmend,nrc),tor3(lmsta:lmend,nrc) )
+      ALLOCATE( fi3(lmsta:lmend,nrc),pol3(lmsta:lmend,nrc) )
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             cl = CMPLX(1.0_GP+0.1_GP*lm,0.5_GP-0.05_GP*lm,KIND=GP)
-            z0(lm,k) = cl*(1.0_GP+EXP(z(k))*SIN(3*z(k)))
-            w0(lm,k) = cl*(z(k)-r1)**2*(z(k)-r2)**2*EXP(z(k))
+            z0(lm,k) = cl*(1.0_GP+EXP(r(k))*SIN(3*r(k)))
+            w0(lm,k) = cl*(r(k)-r1)**2*(r(k)-r2)**2*EXP(r(k))
          END DO
       END DO
       CALL dlr(w0,f0)
@@ -80,7 +80,7 @@
       CALL derivr_mat(1,d1)
       err(1) = MAX(MAXVAL(ABS(tor(:,1))),MAXVAL(ABS(tor(:,n))))
       err(2) = MAX(MAXVAL(ABS(tor(:,2:n-1)-z0(:,2:n-1))), &
-                   MAXVAL(ABS(tor(:,n+1:nz)-z0(:,n+1:nz))))
+                   MAXVAL(ABS(tor(:,n+1:nrc)-z0(:,n+1:nrc))))
       DO lm = lmsta,lmend
          IF (ell(lm).eq.0) THEN
             err(5) = MAX(err(5),MAXVAL(ABS(fi(lm,:))),MAXVAL(ABS(pol(lm,:))))
@@ -113,7 +113,7 @@
 
       CALL MPI_REDUCE(err,emax,10,GC_REAL,MPI_MAX,0,MPI_COMM_WORLD,ierr)
       IF (myrank.eq.0) THEN
-         PRINT*, 'tareas:', nprocs, '  lmax =', lmax, '  nz =', nz
+         PRINT*, 'tareas:', nprocs, '  lmax =', lmax, '  nrc =', nrc
          PRINT*, 'tipos en las paredes:', bcp%bcint, bcp%bcext
          PRINT '(3X,A,ES10.2)', 'Z en las paredes                 :', emax(1)
          PRINT '(3X,A,ES10.2)', 'Z fuera de las paredes, cambio   :', emax(2)
@@ -132,22 +132,22 @@
       CONTAINS
 
 ! La namelist, la grilla, el plan y el pool
-      SUBROUTINE iniciar(lm0,nz0)
-      INTEGER, INTENT(IN) :: lm0,nz0
+      SUBROUTINE iniciar(lm0,nrc0)
+      INTEGER, INTENT(IN) :: lm0,nrc0
       IF (myrank.eq.0) THEN
          OPEN(1,FILE='prueba.inp',ACTION='write')
-         WRITE(1,'(A,I0,A,I0,A)') '&grid lmax = ',lm0,', nz = ',nz0, &
-                                  ', Cz = 25, oz = 5 /'
+         WRITE(1,'(A,I0,A,I0,A)') '&grid lmax = ',lm0,', nr = ',nrc0-25, &
+                                  ', Cr = 25, or = 5 /'
          WRITE(1,'(A)') '&boxparams rint = 0.5, rext = 1.5 /'
          CLOSE(1)
       ENDIF
       CALL MPI_BARRIER(MPI_COMM_WORLD,ierr)
       CALL grid_init('prueba.inp')
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
       CALL box_init('prueba.inp')
-      CALL fcgram_create_plan(planfc,(/nlat,nphi,nz/),(/0,0,Cz/), &
-               (/0,0,oz/),(/1.0_GP,1.0_GP,z(2)-z(1)/),tdir, &
+      CALL fcgram_create_plan(planfc,(/nlat,nphi,nrc/),Cr, &
+               or,r(2)-r(1),tdir, &
                FFTW_ESTIMATE,lmax)
       CALL ws%initialize_pool(1,3)
       END SUBROUTINE iniciar
@@ -155,7 +155,7 @@
 ! Borra la namelist y las grillas que escribe box_init
       SUBROUTINE terminar()
       CHARACTER(len=10), PARAMETER :: arch(4) = (/ 'prueba.inp', &
-               'theta.txt ','phi.txt   ','z.txt     ' /)
+               'theta.txt ','phi.txt   ','r.txt     ' /)
       INTEGER :: i
       IF (myrank.eq.0) THEN
          DO i = 1,4

@@ -78,11 +78,11 @@ MODULE boundary
 !**********************************************************************
       SUBROUTINE dirichlet(a)
 !----------------------------------------------------------------------
-!  Anula el campo 'a' en (lm,r) en las dos paredes, r = rint (z(1)) y
-! r = rext (z(nz-Cz)), en todos los lm de la tarea. Es la condición
+!  Anula el campo 'a' en (lm,r) en las dos paredes, r = rint (r(1)) y
+! r = rext (r(nr)), en todos los lm de la tarea. Es la condición
 ! de Z, el no deslizamiento de la parte toroidal, y sirve para
 ! cualquier campo que valga cero en las paredes. Los puntos de la
-! continuación no se tocan: la FFT en z los vuelve a calcular a
+! continuación no se tocan: la FFT en r los vuelve a calcular a
 ! partir de los puntos físicos.
 !  ARGUMENTS:
 !    a : campo en (lm,r). [INOUT]
@@ -93,7 +93,7 @@ MODULE boundary
       USE gdevice, ONLY: gdev_active
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nz) :: a
+      COMPLEX(KIND=GP), INTENT(INOUT), DIMENSION(lmsta:lmend,nrc) :: a
       INTEGER :: lm
 
 #if defined(GHOST_GPU)
@@ -103,7 +103,7 @@ MODULE boundary
 #endif
       DO lm = lmsta,lmend
          a(lm,1)     = 0.0_GP
-         a(lm,nz-Cz) = 0.0_GP
+         a(lm,nr) = 0.0_GP
       END DO
 
       RETURN
@@ -112,8 +112,8 @@ MODULE boundary
 !**********************************************************************
       SUBROUTINE derivr_mat(p,d)
 !----------------------------------------------------------------------
-!  Matriz de la derivada radial de orden p de FC-Gram en los N = nz-Cz
-! puntos físicos: d(i,j) es la derivada en z(i) del vector canónico
+!  Matriz de la derivada radial de orden p de FC-Gram en los N = nr
+! puntos físicos: d(i,j) es la derivada en r(i) del vector canónico
 ! e_j, así que d aplicada a los valores de un campo en los puntos
 ! físicos da lo mismo que derivr. Las columnas se calculan con
 ! derivr, de a tantas como lm tiene la tarea (una por fila de un
@@ -130,12 +130,12 @@ MODULE boundary
       IMPLICIT NONE
 
       INTEGER, INTENT(IN) :: p
-      REAL(KIND=GP), INTENT(OUT), DIMENSION(nz-Cz,nz-Cz) :: d
+      REAL(KIND=GP), INTENT(OUT), DIMENSION(nr,nr) :: d
       COMPLEX(KIND=GP), ALLOCATABLE, DIMENSION(:,:) :: c1,c2
       INTEGER :: n,j0,j,lm
 
-      n = nz-Cz
-      ALLOCATE( c1(lmsta:lmend,nz),c2(lmsta:lmend,nz) )
+      n = nr
+      ALLOCATE( c1(lmsta:lmend,nrc),c2(lmsta:lmend,nrc) )
       DO j0 = 1,n,lmend-lmsta+1
          c1 = 0.0_GP
          DO lm = lmsta,lmend
@@ -157,7 +157,7 @@ MODULE boundary
       SUBROUTINE invDl_setup()
 !----------------------------------------------------------------------
 !  Arma, para cada l de 1 a lmax, la matriz B_l de la recuperación de W
-! a partir de phi = D_l W, en los N = nz-Cz puntos físicos (cuenta 4,
+! a partir de phi = D_l W, en los N = nr puntos físicos (cuenta 4,
 ! ec. 14):
 !    fila 1        : W = 0 en rint
 !    fila 2        : dW/dr = 0 en rint (fila 1 de la matriz de d/dr)
@@ -186,7 +186,7 @@ MODULE boundary
       INTEGER, ALLOCATABLE, DIMENSION(:)         :: piv
       INTEGER :: n,l,i,info,j,lm
 
-      n = nz-Cz
+      n = nr
       ALLOCATE( d1(n,n),d2(n,n),b(n,n),esc(n),piv(n) )
       ALLOCATE( binv(n,n-4,lmax) )
       CALL derivr_mat(1,d1)
@@ -198,7 +198,7 @@ MODULE boundary
          b(2,:) = d1(1,:)
          DO i = 3,n-2
             b(i,:) = d2(i,:)
-            b(i,i) = b(i,i) - l*(l+1)/z(i)**2
+            b(i,i) = b(i,i) - l*(l+1)/r(i)**2
          END DO
          b(n-1,:) = d1(n,:)
          b(n,n) = 1.0_GP
@@ -267,7 +267,7 @@ MODULE boundary
 ! solo DGEMM, con dos columnas por modo: las partes real e imaginaria,
 ! porque M_l es real.
 ! El modo l = 0 queda en cero (libertad de gauge), y los puntos de la
-! continuación también: la FFT en z los vuelve a calcular. Corre en la
+! continuación también: la FFT en r los vuelve a calcular. Corre en la
 ! CPU.
 !  ARGUMENTS:
 !    a : phi en (lm,r). [IN]
@@ -278,11 +278,11 @@ MODULE boundary
       USE mpivars
       IMPLICIT NONE
 
-      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nz)  :: a
-      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nz) :: b
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,nrc)  :: a
+      COMPLEX(KIND=GP), INTENT(OUT), DIMENSION(lmsta:lmend,nrc) :: b
       INTEGER :: n,l,i,j,nm
 
-      n = nz-Cz
+      n = nr
       b = 0.0_GP
       DO l = 1,lmax
          nm = lmini(l+1)-lmini(l)

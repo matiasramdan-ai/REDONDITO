@@ -1,13 +1,13 @@
 !=================================================================
 ! Prueba del solver HEAT (ecuación del calor para T) en la cáscara
-! 0.5 < r < 1.5, con lmax = 7, nz = 64 y FC-Gram en r (C = 25,
+! 0.5 < r < 1.5, con lmax = 7, nrc = 64 y FC-Gram en r (C = 25,
 ! d = 5, tablas de SPECTER), kappa = 1 y el stepper de Canuto de
 ! orden 4 con dt = 1e-4. Dos casos, cada uno con su solver:
 !   1. T = 0 en las dos paredes y T = sin(pi (r-r1)/d) en los l = 2:
 !      entre t = 0.8 y t = 1 ya domina el modo más lento, y la tasa
 !      de decaimiento de max|T| es su k**2. Tiene que coincidir con
 !      el autovalor del laplaciano escalar discreto (calculado aparte
-!      en Python con N = nz-Cz = 39) salvo el redondeo; la diferencia
+!      en Python con N = nr = 39) salvo el redondeo; la diferencia
 !      con el exacto (el mismo que el de Z) es el truncado radial.
 !   2. T = 1 en rint y T = 0 en rext, desde T = 0 hasta t = 2: el
 !      estado de conducción, T = (1/r - 1/r2)/(1/r1 - 1/r2), solo en
@@ -58,17 +58,17 @@
       CALL namelist(0.0_GP,'fixed')
       CALL grid_init('prueba.inp')
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
-      CALL io_init(myrank,(/nlat,nphi,nz-Cz/),ksta,kend,planio)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
+      CALL io_init(myrank,(/nlat,nphi,nr/),ksta,kend,planio)
       fluid = init_pdes_from_file('prueba.inp')   ! fija el tamaño del pool
       CALL ws%initialize_pool(NUMTMPREAL,NUMTMPCOMP)
       CALL box_init('prueba.inp')
-      CALL fcgram_create_plan(planfc,(/nlat,nphi,nz/),(/0,0,Cz/), &
-               (/0,0,oz/),(/1.0_GP,1.0_GP,z(2)-z(1)/),tdir, &
+      CALL fcgram_create_plan(planfc,(/nlat,nphi,nrc/),Cr, &
+               or,r(2)-r(1),tdir, &
                FFTW_ESTIMATE,lmax)
 
       IF (myrank.eq.0) PRINT*, 'tareas:', nprocs, '  lmax =', lmax, &
-                               '  nz =', nz
+                               '  nrc =', nrc
       CALL corre(1,res)
       IF (myrank.eq.0) THEN
          PRINT '(3X,A,F17.12)', 'k**2 del modo más lento con l = 2 :',res(1)
@@ -113,17 +113,17 @@
       CALL GState_alloc(field_nxt,sol%state_size())
       CALL GState_alloc(force,sol%state_size())
       CALL build_stepper_from_file('prueba.inp',stepper,ws,sol)
-      n = nz-Cz
-      r1 = z(1)
-      r2 = z(n)
-      DO k = 1,nz
+      n = nr
+      r1 = r(1)
+      r2 = r(n)
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             force(1)%ccomp(lm,k) = 0.0_GP
             field(1)%ccomp(lm,k) = 0.0_GP
             IF ((caso.eq.1).AND.(ell(lm).eq.2)) &
-               field(1)%ccomp(lm,k) = SIN(pi*(z(k)-r1)/(r2-r1))
+               field(1)%ccomp(lm,k) = SIN(pi*(r(k)-r1)/(r2-r1))
             IF ((caso.eq.3).AND.(ell(lm).eq.2)) &
-               field(1)%ccomp(lm,k) = COS(pi*(z(k)-r1)/(r2-r1))
+               field(1)%ccomp(lm,k) = COS(pi*(r(k)-r1)/(r2-r1))
          END DO
       END DO
       CALL sol%end_stage(field,1,1)
@@ -151,7 +151,7 @@
          DO lm = lmsta,lmend
             DO k = 1,n
                IF (ell(lm).eq.0) THEN
-                  te = SQRT(4*pi)*(1/z(k)-1/r2)/(1/r1-1/r2)
+                  te = SQRT(4*pi)*(1/r(k)-1/r2)/(1/r1-1/r2)
                   loc(1) = MAX(loc(1),ABS(field_nxt(1)%ccomp(lm,k)-te)/ &
                                SQRT(4*pi))
                ELSE
@@ -171,7 +171,7 @@
       INTEGER :: lm
       l = 0.0_GP
       DO lm = lmsta,lmend
-         IF (ell(lm).eq.2) l = MAX(l,MAXVAL(ABS(f(1)%ccomp(lm,1:nz-Cz))))
+         IF (ell(lm).eq.2) l = MAX(l,MAXVAL(ABS(f(1)%ccomp(lm,1:nr))))
       END DO
       CALL MPI_ALLREDUCE(l,m,1,GC_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
       END SUBROUTINE maxl2
@@ -183,7 +183,7 @@
       CHARACTER(len=*), INTENT(IN) :: bc
       IF (myrank.eq.0) THEN
          OPEN(1,FILE='prueba.inp',ACTION='write')
-         WRITE(1,'(A)') '&grid lmax = 7, nz = 64, Cz = 25, oz = 5 /'
+         WRITE(1,'(A)') '&grid lmax = 7, nr = 39, Cr = 25, or = 5 /'
          WRITE(1,'(A)') '&boxparams rint = 0.5, rext = 1.5 /'
          WRITE(1,'(A)') "&pdes solver = 'HEAT' /"
          WRITE(1,'(A)') '&HEAT kappa = 1.0 /'
@@ -198,7 +198,7 @@
 ! Borra la namelist y las grillas que escribe box_init
       SUBROUTINE terminar()
       CHARACTER(len=10), PARAMETER :: arch(4) = (/ 'prueba.inp', &
-               'theta.txt ','phi.txt   ','z.txt     ' /)
+               'theta.txt ','phi.txt   ','r.txt     ' /)
       INTEGER :: i
       IF (myrank.eq.0) THEN
          DO i = 1,4

@@ -1,6 +1,6 @@
 !=================================================================
 ! Prueba del solver HD en la cáscara 0.5 < r < 1.5, con lmax = 7,
-! nz = 64 y FC-Gram en r (C = 25, d = 5, tablas de SPECTER), nu = 1
+! nrc = 64 y FC-Gram en r (C = 25, d = 5, tablas de SPECTER), nu = 1
 ! y el stepper de Canuto de orden 4 con dt = 1e-4. Arranca de
 !   Z = sin(pi (r-r1))   y   W = (r-r1)**2 (r2-r)**2
 ! en los lm con l = 2, sin forzado, y avanza con dudt y end_stage
@@ -8,7 +8,7 @@
 ! la tasa de decaimiento de max|Z| y de max|phi| es su k**2: tiene
 ! que coincidir con el autovalor de los operadores discretos
 ! (calculado aparte en Python, cuentas/scripts/
-! comparacion_operadores.py, con N = nz-Cz = 39) salvo el redondeo.
+! comparacion_operadores.py, con N = nr = 39) salvo el redondeo.
 ! La diferencia con el k**2 exacto es el truncado radial.
 ! Corre con cualquier cantidad de tareas y tiene que dar lo mismo.
 !=================================================================
@@ -61,19 +61,19 @@
 
 ! Condiciones iniciales: W va a field_nxt(1) solo para calcular
 ! phi = D_l W; end_stage pone Z = 0 en las paredes y arma W
-      n = nz-Cz
-      r1 = z(1)
-      r2 = z(n)
+      n = nr
+      r1 = r(1)
+      r2 = r(n)
       pi = 4*ATAN(1.0_GP)
-      DO k = 1,nz
+      DO k = 1,nrc
          DO lm = lmsta,lmend
             force(1)%ccomp(lm,k) = 0.0_GP
             force(2)%ccomp(lm,k) = 0.0_GP
             field(1)%ccomp(lm,k) = 0.0_GP
             field_nxt(1)%ccomp(lm,k) = 0.0_GP
             IF (ell(lm).eq.2) THEN
-               field(1)%ccomp(lm,k) = SIN(pi*(z(k)-r1))
-               field_nxt(1)%ccomp(lm,k) = (z(k)-r1)**2*(r2-z(k))**2
+               field(1)%ccomp(lm,k) = SIN(pi*(r(k)-r1))
+               field_nxt(1)%ccomp(lm,k) = (r(k)-r1)**2*(r2-r(k))**2
             ENDIF
          END DO
       END DO
@@ -93,7 +93,7 @@
       k2 = LOG(n1/n2)/(t2-t1)
 
       IF (myrank.eq.0) THEN
-         PRINT*, 'tareas:', nprocs, '  lmax =', lmax, '  nz =', nz
+         PRINT*, 'tareas:', nprocs, '  lmax =', lmax, '  nrc =', nrc
          PRINT*, 'k**2 del modo más lento con l = 2, y su diferencia', &
                  ' relativa con el discreto y con el exacto:'
          DO i = 1,2
@@ -112,18 +112,18 @@
       TYPE(GStateComp), INTENT(IN) :: f(:)
       REAL(KIND=GP), INTENT(OUT) :: nn(2)
       REAL(KIND=GP) :: loc(2)
-      loc(1) = MAXVAL(ABS(f(1)%ccomp(:,1:nz-Cz)))
-      loc(2) = MAXVAL(ABS(f(2)%ccomp(:,1:nz-Cz)))
+      loc(1) = MAXVAL(ABS(f(1)%ccomp(:,1:nr)))
+      loc(2) = MAXVAL(ABS(f(2)%ccomp(:,1:nr)))
       CALL MPI_ALLREDUCE(loc,nn,2,GC_REAL,MPI_MAX,MPI_COMM_WORLD,ierr)
       END SUBROUTINE normas
 
 ! La namelist, la grilla, el plan, el pool y el solver
-      SUBROUTINE iniciar(lm0,nz0)
-      INTEGER, INTENT(IN) :: lm0,nz0
+      SUBROUTINE iniciar(lm0,nrc0)
+      INTEGER, INTENT(IN) :: lm0,nrc0
       IF (myrank.eq.0) THEN
          OPEN(1,FILE='prueba.inp',ACTION='write')
-         WRITE(1,'(A,I0,A,I0,A)') '&grid lmax = ',lm0,', nz = ',nz0, &
-                                  ', Cz = 25, oz = 5 /'
+         WRITE(1,'(A,I0,A,I0,A)') '&grid lmax = ',lm0,', nr = ',nrc0-25, &
+                                  ', Cr = 25, or = 5 /'
          WRITE(1,'(A)') '&boxparams rint = 0.5, rext = 1.5 /'
          WRITE(1,'(A)') "&pdes solver = 'HD' /"
          WRITE(1,'(A)') '&HD nu = 1.0 /'
@@ -134,20 +134,20 @@
       CALL MPI_BARRIER(MPI_COMM_WORLD,ierr)
       CALL grid_init('prueba.inp')
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
-      CALL io_init(myrank,(/nlat,nphi,nz-Cz/),ksta,kend,planio)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
+      CALL io_init(myrank,(/nlat,nphi,nr/),ksta,kend,planio)
       fluid = init_pdes_from_file('prueba.inp')
       CALL ws%initialize_pool(7,10)
       CALL box_init('prueba.inp')
-      CALL fcgram_create_plan(planfc,(/nlat,nphi,nz/),(/0,0,Cz/), &
-               (/0,0,oz/),(/1.0_GP,1.0_GP,z(2)-z(1)/),tdir, &
+      CALL fcgram_create_plan(planfc,(/nlat,nphi,nrc/),Cr, &
+               or,r(2)-r(1),tdir, &
                FFTW_ESTIMATE,lmax)
       END SUBROUTINE iniciar
 
 ! Borra la namelist y las grillas que escribe box_init
       SUBROUTINE terminar()
       CHARACTER(len=10), PARAMETER :: arch(4) = (/ 'prueba.inp', &
-               'theta.txt ','phi.txt   ','z.txt     ' /)
+               'theta.txt ','phi.txt   ','r.txt     ' /)
       INTEGER :: i
       IF (myrank.eq.0) THEN
          DO i = 1,4

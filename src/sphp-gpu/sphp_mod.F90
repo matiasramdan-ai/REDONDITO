@@ -50,7 +50,7 @@
          TYPE(C_PTR)         :: planrxy
          INTEGER(kind=ikind) :: plancz      ! host (FFTW) plan
          GFFT_HANDLE_T       :: dplancz     ! device plan
-         INTEGER :: nlat,nphi,nz,nlm,lmax
+         INTEGER :: nlat,nphi,nrc,nlm,lmax
       END TYPE FFTPLAN
 !
 ! Arreglos del camino en la GPU, compartidos por todos los planes (la
@@ -58,8 +58,8 @@
 ! GPU: la salida de las transformadas 2D (gcarr1, gcarr2 y gcarr3,
 ! uno por componente en las vectoriales; las escalares usan gcarr1)
 ! y los mensajes empaquetados (gsbuf). No hay gc1: lo que llega de
-! cada tarea es contiguo en la salida (lm,z) y va directo ahí. Las
-! tablas tienen los rangos de lm (glmoff/glmlen) y de z
+! cada tarea es contiguo en la salida (lm,r) y va directo ahí. Las
+! tablas tienen los rangos de lm (glmoff/glmlen) y de r
 ! (gkoff/gklen) de cada tarea, y los desplazamientos y tamaños de
 ! los bloques que se mandan empaquetados (gsoff/gscnt) y de los
 ! bloques contiguos que se reciben en la salida (groff/grcnt).

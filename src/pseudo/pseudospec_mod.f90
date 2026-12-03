@@ -24,20 +24,22 @@
       INTEGER :: nlat
       INTEGER :: nphi
 !
-! nz: number of points in the radial grid (z is the radius),
-! including the continuation points
-      INTEGER :: nz
+! nr: number of points in the radial grid, from rint to rext, and
+! nrc = nr+Cr: with the continuation points (the size of the arrays
+! in r and of the FFT)
+      INTEGER :: nr
+      INTEGER :: nrc
 !
-! Cz: number of continuation points, and oz: order at the
-! boundaries, in z
-      INTEGER :: Cz
-      INTEGER :: oz
+! Cr: number of continuation points, and or: order at the
+! boundaries, in r
+      INTEGER :: Cr
+      INTEGER :: or
 !
 ! Unidimensional grids
-      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: theta,phi,z
+      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: theta,phi,r
 !
-! Weights of the averages in z (the radius)
-      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: zwgt
+! Weights of the averages in r (the radius)
+      REAL(KIND=GP), ALLOCATABLE, DIMENSION(:) :: rwgt
 
       SAVE
     CONTAINS
@@ -45,7 +47,7 @@
       SUBROUTINE grid_init(infile_)
 !
 ! Initializes the grid spatial resolution and the FC-Gram
-! continuation. Cz and oz are zero if they are not in the
+! continuation. Cr and or are zero if they are not in the
 ! namelist. La grilla angular sale de lmax con la regla de 3/2
 ! (sin aliasing en el producto de dos campos): nlat es el menor
 ! múltiplo de 4 que no baja de 3(lmax+1)/2 (SHTns en la GPU pide
@@ -55,18 +57,19 @@
       IMPLICIT NONE
 
       CHARACTER(len=*), INTENT(IN) :: infile_
-      NAMELIST/ grid / lmax,nz,Cz,oz
-      Cz = 0
-      oz = 0
+      NAMELIST/ grid / lmax,nr,Cr,or
+      Cr = 0
+      or = 0
       IF ( myrank .EQ. 0 ) THEN
          OPEN(1,file=infile_,status='unknown',form="formatted")
          READ(1,NML=grid)
          CLOSE(1)
       ENDIF
       CALL MPI_BCAST(lmax,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-      CALL MPI_BCAST(nz,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-      CALL MPI_BCAST(Cz,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
-      CALL MPI_BCAST(oz,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+      CALL MPI_BCAST(nr,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+      CALL MPI_BCAST(Cr,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+      CALL MPI_BCAST(or,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+      nrc  = nr+Cr
       nlm  = (lmax+1)*(lmax+2)/2
       nlat = 4*((3*(lmax+1)+7)/8)
       nphi = 2*nlat
@@ -107,10 +110,10 @@
 
   MODULE kes
 !
-! kz: wavenumbers in z; ell, emm: grado l y orden m de cada índice
+! kr: wavenumbers in r; ell, emm: grado l y orden m de cada índice
 ! lm, en el orden de SHTns (ver box_init)
       USE fprecision
-      REAL(KIND=GP), ALLOCATABLE, DIMENSION (:) :: kz
+      REAL(KIND=GP), ALLOCATABLE, DIMENSION (:) :: kr
       INTEGER, ALLOCATABLE, DIMENSION (:)       :: ell,emm
       SAVE
   END MODULE kes
@@ -120,18 +123,18 @@
   MODULE boxsize
 !
 ! rint, rext: radios interno y externo de la cáscara, en unidades
-! de 1. Dkz is the spacing between wavenumbers in z.
+! de 1. Dkr is the spacing between wavenumbers in r.
       USE fprecision
       REAL(KIND=GP)    :: rint,rext
-      REAL(KIND=GP)    :: Dkz
+      REAL(KIND=GP)    :: Dkr
     CONTAINS
 
 !-----------------------------------------------------------------
       SUBROUTINE box_init(infile_)
 !
 ! Reads the radii from the namelist 'boxparams' and builds the
-! grids in physical and spectral space. La grilla radial z va de
-! rint (z(1)) a rext (z(nz-Cz)), uniforme, seguida por los Cz puntos
+! grids in physical and spectral space. La grilla radial r va de
+! rint (r(1)) a rext (r(nr)), uniforme, seguida por los Cr puntos
 ! de la continuación de FC-Gram.
 !     rint : radio interno
 !     rext : radio externo
@@ -165,11 +168,11 @@
       ! Grids and wavenumbers (with device copies in GPU builds)
       CALL galloc( theta, nlat )
       CALL galloc( phi, nphi )
-      CALL galloc( z, nz )
-      CALL galloc( kz, nz )
+      CALL galloc( r, nrc )
+      CALL galloc( kr, nrc )
       CALL galloc( ell, nlm )
       CALL galloc( emm, nlm )
-      ALLOCATE( zwgt(nz-Cz) )
+      ALLOCATE( rwgt(nr) )
 
 ! Construct grids
 ! Los nodos de Gauss en theta y el (l,m) de cada índice lm salen de
@@ -197,30 +200,30 @@
         phi(j) = rmp*(j-1)
       ENDDO
 
-      ! Non-periodic in z (trapezoid rule for the averages, G. Marchetti)
-      rmp = (rext-rint)/(nz-Cz-1)
-      Dkz = 2.0_GP*pi/(rmp*nz)
-      zwgt = 1.0_GP/real(nz-Cz-1,kind=GP)
-      zwgt(1) = zwgt(1)/2
-      zwgt(nz-Cz) = zwgt(nz-Cz)/2
-      DO k=1,nz
-        z(k) = rint+rmp*(k-1)
+      ! Non-periodic in r (trapezoid rule for the averages, G. Marchetti)
+      rmp = (rext-rint)/(nr-1)
+      Dkr = 2.0_GP*pi/(rmp*nrc)
+      rwgt = 1.0_GP/real(nr-1,kind=GP)
+      rwgt(1) = rwgt(1)/2
+      rwgt(nr) = rwgt(nr)/2
+      DO k=1,nrc
+        r(k) = rint+rmp*(k-1)
       ENDDO
-      pkend = min(nz-Cz,kend)  ! kend of physical domain
+      pkend = min(nr,kend)  ! kend of physical domain
 
       ! Save grid
       IF ( myrank .eq. 0 ) THEN
          OPEN(1,file='theta.txt',action='write')
          OPEN(2,file='phi.txt',action='write')
-         OPEN(3,file='z.txt',action='write')
+         OPEN(3,file='r.txt',action='write')
          DO i = 1,nlat
             WRITE(1,FMT='(1P E23.15)') theta(i)
          ENDDO
          DO i = 1,nphi
             WRITE(2,FMT='(1P E23.15)') phi(i)
          ENDDO
-         DO i = 1,nz-Cz
-            WRITE(3,FMT='(1P E23.15)') z(i)
+         DO i = 1,nr
+            WRITE(3,FMT='(1P E23.15)') r(i)
          ENDDO
          CLOSE(1)
          CLOSE(2)
@@ -228,17 +231,17 @@
       ENDIF
 
 ! Construct grids for wavenumber domain
-      DO k = 1,nz/2
-         kz(k) = real(k-1,kind=GP)
-         kz(k+nz/2) = real(k-nz/2-1,kind=GP)
+      DO k = 1,nrc
+         kr(k) = real(k-1,kind=GP)
+         IF (k.gt.(nrc+1)/2) kr(k) = real(k-1-nrc,kind=GP)
       END DO
-      kz = kz*Dkz
+      kr = kr*Dkr
 
       ! Device copies (no-op in CPU builds)
       CALL gupdate_to( theta )
       CALL gupdate_to( phi )
-      CALL gupdate_to( z )
-      CALL gupdate_to( kz )
+      CALL gupdate_to( r )
+      CALL gupdate_to( kr )
       CALL gupdate_to( ell )
       CALL gupdate_to( emm )
       END SUBROUTINE box_init

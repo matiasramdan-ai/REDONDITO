@@ -2,11 +2,11 @@
 ! Prueba de sphp-gpu en REDONDITO: compara el camino en la GPU con
 ! el de la CPU, ya validado en prueba_sphp, prueba_vec, prueba_z y
 ! prueba_3d, para todas las transformadas: las 2D escalares y
-! vectoriales, la de z con FC-Gram (C = 25, d = 5) y las 3D. Los
+! vectoriales, la de r con FC-Gram (C = 25, d = 5) y las 3D. Los
 ! coeficientes angulares son al azar (los m = 0, reales; S y T sin
 ! l = 0), los mismos en todas las tareas, multiplicados por k en el
-! plano k; los datos de z son al azar en cada tarea. Una GPU por
-! tarea (device_init) y cualquier cantidad de tareas hasta nz; los
+! plano k; los datos de r son al azar en cada tarea. Una GPU por
+! tarea (device_init) y cualquier cantidad de tareas hasta nrc; los
 ! errores son el máximo sobre todas. Con GHOST_GPU_EXCHANGE=staged
 ! el intercambio pasa por la CPU. Cada arreglo de la GPU tiene su
 ! propia copia en la GPU (gdev_alloc), como los campos de SPECTER.
@@ -20,8 +20,8 @@
       USE gdevice
       IMPLICIT NONE
 
-! Grilla angular de la regla de 3/2 y nz planos con FC-Gram en z
-      INTEGER, PARAMETER :: lmax = 15, nz = 64, C = 25, od = 5
+! Grilla angular de la regla de 3/2 y nrc planos con FC-Gram en r
+      INTEGER, PARAMETER :: lmax = 15, nrc = 64, C = 25, od = 5
       INTEGER, PARAMETER :: nlat = 3*(lmax+1)/2, nphi = 2*nlat
       INTEGER, PARAMETER :: nlm = (lmax+1)*(lmax+2)/2
       CHARACTER(len=*), PARAMETER :: tdir = &
@@ -45,20 +45,20 @@
       CALL MPI_COMM_SIZE(MPI_COMM_WORLD,nprocs,ierr)
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
       CALL range(1,nlat/2+1,nprocs,myrank,ista,iend)
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
       CALL device_init(myrank)
-      ALLOCATE( f(nlat,nphi,ksta:kend,3),b(lmsta:lmend,nz,3) )
+      ALLOCATE( f(nlat,nphi,ksta:kend,3),b(lmsta:lmend,nrc,3) )
       ALLOCATE( vr(nlat,nphi,ksta:kend),vt(nlat,nphi,ksta:kend) )
       ALLOCATE( vp(nlat,nphi,ksta:kend) )
-      ALLOCATE( q(lmsta:lmend,nz),s(lmsta:lmend,nz),t(lmsta:lmend,nz) )
-      ALLOCATE( zr(lmsta:lmend,nz),zi(lmsta:lmend,nz) )
+      ALLOCATE( q(lmsta:lmend,nrc),s(lmsta:lmend,nrc),t(lmsta:lmend,nrc) )
+      ALLOCATE( zr(lmsta:lmend,nrc),zi(lmsta:lmend,nrc) )
       nbf = INT(SIZE(vr),C_SIZE_T)*INT(STORAGE_SIZE(vr)/8,C_SIZE_T)
       nbb = INT(SIZE(q),C_SIZE_T)*INT(STORAGE_SIZE(q)/8,C_SIZE_T)
 
-      dz = 1.0_GP/(nz-C-1)
-      CALL fcgram_create_plan(plan,(/nlat,nphi,nz/),(/0,0,C/), &
-                              (/0,0,od/),(/1.0_GP,1.0_GP,dz/), &
+      dz = 1.0_GP/(nrc-C-1)
+      CALL fcgram_create_plan(plan,(/nlat,nphi,nrc/),C, &
+                              od,dz, &
                               tdir,FFTW_ESTIMATE,lmax)
       CALL gdev_alloc(C_LOC(vr),nbf)
       CALL gdev_alloc(C_LOC(vt),nbf)
@@ -107,7 +107,7 @@
 ! partida
       nombre(3) = 'escalar, ida y vuelta en la GPU'
       err(3) = 0.0_GP
-      DO k = 1,nz
+      DO k = 1,nrc
          err(3) = MAX(err(3),MAXVAL(ABS(q(:,k)-k*a(lmsta:lmend,1))))
       END DO
 
@@ -152,15 +152,15 @@
 
       nombre(6) = 'vectorial, ida y vuelta en la GPU'
       err(6) = 0.0_GP
-      DO k = 1,nz
+      DO k = 1,nrc
          err(6) = MAX(err(6),MAXVAL(ABS(q(:,k)-k*a(lmsta:lmend,1))), &
                   MAXVAL(ABS(s(:,k)-k*a(lmsta:lmend,2))),            &
                   MAXVAL(ABS(t(:,k)-k*a(lmsta:lmend,3))))
       END DO
 
-! z: directa (continuación de FC-Gram, FFT y división por nz) e
+! r: directa (continuación de FC-Gram, FFT y división por nrc) e
 ! inversa, de los mismos datos al azar en la CPU y en la GPU
-      nombre(7) = 'z, directa max|GPU-CPU|'
+      nombre(7) = 'r, directa max|GPU-CPU|'
       CALL RANDOM_NUMBER(zr)
       CALL RANDOM_NUMBER(zi)
       b(:,:,1) = CMPLX(zr-0.5_GP,zi-0.5_GP,KIND=GP)
@@ -173,7 +173,7 @@
       CALL gdev_update_from(C_LOC(q),nbb)
       err(7) = MAXVAL(ABS(q-b(:,:,1)))
 
-      nombre(8) = 'z, inversa max|GPU-CPU|'
+      nombre(8) = 'r, inversa max|GPU-CPU|'
       CALL RANDOM_NUMBER(zr)
       CALL RANDOM_NUMBER(zi)
       b(:,:,1) = CMPLX(zr-0.5_GP,zi-0.5_GP,KIND=GP)
@@ -233,7 +233,7 @@
       SUBROUTINE coeficientes()
       INTEGER :: ic,k
       DO ic = 1,3
-         DO k = 1,nz
+         DO k = 1,nrc
             b(:,k,ic) = k*a(lmsta:lmend,ic)
          END DO
       END DO

@@ -121,7 +121,7 @@ contains
 #else
 !$omp parallel do private (lm)
 #endif
-        do k = 1,nz
+        do k = 1,nrc
           do lm = lmsta,lmend
             po(lm,k) = pi(lm,k) + eff_dt*po(lm,k)
           end do

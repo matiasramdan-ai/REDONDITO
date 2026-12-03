@@ -1,13 +1,13 @@
 !=================================================================
-! Prueba de la FFT en z de sphp (fftp1d_*_z), sobre arreglos
-! (lm,z): cada tarea tiene sus lm y todos los planos, así que la
-! FFT en z no comunica. Corre con cualquier cantidad de tareas.
-! (a) z periódica: c_lm cos(2 pi q z/L) + d_lm sin(2 pi p z/L)
-!     tiene cuatro coeficientes exactos en kz, y la ida y vuelta
+! Prueba de la FFT en r de sphp (fftp1d_*_z), sobre arreglos
+! (lm,r): cada tarea tiene sus lm y todos los planos, así que la
+! FFT en r no comunica. Corre con cualquier cantidad de tareas.
+! (a) r periódica: c_lm cos(2 pi q r/L) + d_lm sin(2 pi p r/L)
+!     tiene cuatro coeficientes exactos en kr, y la ida y vuelta
 !     devuelve el campo (la directa normaliza).
-! (b) FC-Gram en z (C = 25, d = 5, tablas de SPECTER): la derivada
-!     de c_lm g(z), con g suave y no periódica en [0,1], contra la
-!     exacta en los puntos físicos, para nz = 64, 128 y 256.
+! (b) FC-Gram en r (C = 25, d = 5, tablas de SPECTER): la derivada
+!     de c_lm g(r), con g suave y no periódica en [0,1], contra la
+!     exacta en los puntos físicos, para nrc = 64, 128 y 256.
 !=================================================================
 
       PROGRAM prueba_z
@@ -29,7 +29,7 @@
       COMPLEX(KIND=GP) :: cl(nlm),dl(nlm)
       COMPLEX(KIND=GP), PARAMETER :: im = (0.0_GP,1.0_GP)
       REAL(KIND=GP)    :: err(2),emax(2),dz,zj,kn,eant
-      INTEGER :: nz,lm,j,ic
+      INTEGER :: nrc,lm,j,ic
 
 ! Coeficientes distintos para cada lm
       DO lm = 1,nlm
@@ -42,81 +42,81 @@
       CALL MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
       CALL range(1,nlm,nprocs,myrank,lmsta,lmend)
 
-! (a) z periódica
-      nz = 16
-      CALL range(1,nz,nprocs,myrank,ksta,kend)
-      CALL fcgram_create_plan(plan,(/nlat,nphi,nz/),(/0,0,0/), &
-                              (/0,0,0/),(/1.0_GP,1.0_GP,1.0_GP/), &
+! (a) r periódica
+      nrc = 16
+      CALL range(1,nrc,nprocs,myrank,ksta,kend)
+      CALL fcgram_create_plan(plan,(/nlat,nphi,nrc/),0, &
+                              0,1.0_GP, &
                               '.',FFTW_ESTIMATE,lmax)
-      ALLOCATE( f(lmsta:lmend,nz),e(lmsta:lmend,nz) )
-      DO j = 1,nz
-         f(:,j) = cl(lmsta:lmend)*COS(2*pi*q*(j-1)/nz)+ &
-                  dl(lmsta:lmend)*SIN(2*pi*p*(j-1)/nz)
+      ALLOCATE( f(lmsta:lmend,nrc),e(lmsta:lmend,nrc) )
+      DO j = 1,nrc
+         f(:,j) = cl(lmsta:lmend)*COS(2*pi*q*(j-1)/nrc)+ &
+                  dl(lmsta:lmend)*SIN(2*pi*p*(j-1)/nrc)
       END DO
       e = 0.0_GP
       e(:,q+1)    = cl(lmsta:lmend)/2
-      e(:,nz-q+1) = cl(lmsta:lmend)/2
+      e(:,nrc-q+1) = cl(lmsta:lmend)/2
       e(:,p+1)    = -im*dl(lmsta:lmend)/2
-      e(:,nz-p+1) = im*dl(lmsta:lmend)/2
+      e(:,nrc-p+1) = im*dl(lmsta:lmend)/2
       CALL fftp1d_real_to_complex_z(plan,f,MPI_COMM_WORLD)
       err(1) = MAXVAL(ABS(f-e))
       CALL fftp1d_complex_to_real_z(plan,f,MPI_COMM_WORLD)
-      DO j = 1,nz
-         e(:,j) = cl(lmsta:lmend)*COS(2*pi*q*(j-1)/nz)+ &
-                  dl(lmsta:lmend)*SIN(2*pi*p*(j-1)/nz)
+      DO j = 1,nrc
+         e(:,j) = cl(lmsta:lmend)*COS(2*pi*q*(j-1)/nrc)+ &
+                  dl(lmsta:lmend)*SIN(2*pi*p*(j-1)/nrc)
       END DO
       err(2) = MAXVAL(ABS(f-e))
       CALL MPI_REDUCE(err,emax,2,GC_REAL,MPI_MAX,0,MPI_COMM_WORLD,ierr)
       IF (myrank.eq.0) THEN
          PRINT*, 'tareas:', nprocs
-         PRINT*, '(a) z periódica, nz =', nz
+         PRINT*, '(a) r periódica, nrc =', nrc
          PRINT '(3X,A,ES10.2)', 'coeficientes, max|F-F_exacto|   :', emax(1)
          PRINT '(3X,A,ES10.2)', 'ida y vuelta, max|f-f_original|:', emax(2)
       ENDIF
       DEALLOCATE( f,e )
       CALL fcgram_destroy_plan(plan)
 
-! (b) FC-Gram en z: derivada de c_lm g(z)
+! (b) FC-Gram en r: derivada de c_lm g(r)
       IF (myrank.eq.0) THEN
-         PRINT*, '(b) FC-Gram en z (C = 25, d = 5): derivada, ', &
+         PRINT*, '(b) FC-Gram en r (C = 25, d = 5): derivada, ', &
                  'max|df - df_exacta|/max|df_exacta|'
       ENDIF
       eant = 0.0_GP
       DO ic = 1,3
-         nz = 32*2**ic
-         dz = 1.0_GP/(nz-C-1)
-         CALL range(1,nz,nprocs,myrank,ksta,kend)
-         CALL fcgram_create_plan(plan,(/nlat,nphi,nz/),(/0,0,C/), &
-                                 (/0,0,od/),(/1.0_GP,1.0_GP,dz/), &
+         nrc = 32*2**ic
+         dz = 1.0_GP/(nrc-C-1)
+         CALL range(1,nrc,nprocs,myrank,ksta,kend)
+         CALL fcgram_create_plan(plan,(/nlat,nphi,nrc/),C, &
+                                 od,dz, &
                                  tdir,FFTW_ESTIMATE,lmax)
-         ALLOCATE( f(lmsta:lmend,nz),e(lmsta:lmend,nz) )
-! Los puntos físicos son los primeros nz-C; los demás los pone la
+         ALLOCATE( f(lmsta:lmend,nrc),e(lmsta:lmend,nrc) )
+! Los puntos físicos son los primeros nrc-C; los demás los pone la
 ! continuación
          f = 0.0_GP
-         DO j = 1,nz-C
+         DO j = 1,nrc-C
             zj = (j-1)*dz
             f(:,j) = cl(lmsta:lmend)*g(zj)
             e(:,j) = cl(lmsta:lmend)*dg(zj)
          END DO
          CALL fftp1d_real_to_complex_z(plan,f,MPI_COMM_WORLD)
-! Derivada: i kz, con kz = 2 pi k/(nz dz); el de Nyquist se anula
-         DO j = 1,nz
+! Derivada: i kr, con kr = 2 pi k/(nrc dz); el de Nyquist se anula
+         DO j = 1,nrc
             kn = j-1
-            IF (j-1.gt.nz/2) kn = j-1-nz
-            IF (j-1.eq.nz/2) kn = 0.0_GP
-            f(:,j) = im*2*pi*kn/(nz*dz)*f(:,j)
+            IF (j-1.gt.nrc/2) kn = j-1-nrc
+            IF (j-1.eq.nrc/2) kn = 0.0_GP
+            f(:,j) = im*2*pi*kn/(nrc*dz)*f(:,j)
          END DO
          CALL fftp1d_complex_to_real_z(plan,f,MPI_COMM_WORLD)
-         err(1) = MAXVAL(ABS(f(:,1:nz-C)-e(:,1:nz-C)))/ &
-                  MAXVAL(ABS(e(:,1:nz-C)))
+         err(1) = MAXVAL(ABS(f(:,1:nrc-C)-e(:,1:nrc-C)))/ &
+                  MAXVAL(ABS(e(:,1:nrc-C)))
          CALL MPI_REDUCE(err,emax,1,GC_REAL,MPI_MAX,0, &
                          MPI_COMM_WORLD,ierr)
          IF (myrank.eq.0) THEN
             IF (eant.gt.0) THEN
-               PRINT '(3X,A,I4,A,ES10.2,A,F5.2)', 'nz =',nz,':', &
+               PRINT '(3X,A,I4,A,ES10.2,A,F5.2)', 'nrc =',nrc,':', &
                      emax(1),'   orden',LOG(eant/emax(1))/LOG(2.0_GP)
             ELSE
-               PRINT '(3X,A,I4,A,ES10.2)', 'nz =',nz,':',emax(1)
+               PRINT '(3X,A,I4,A,ES10.2)', 'nrc =',nrc,':',emax(1)
             ENDIF
          ENDIF
          eant = emax(1)
@@ -129,14 +129,14 @@
       CONTAINS
 
 ! g suave y no periódica en [0,1], y su derivada
-      REAL(KIND=GP) FUNCTION g(z)
-      REAL(KIND=GP), INTENT(IN) :: z
-      g = SIN(2.3_GP*z+0.4_GP)+z**2
+      REAL(KIND=GP) FUNCTION g(r)
+      REAL(KIND=GP), INTENT(IN) :: r
+      g = SIN(2.3_GP*r+0.4_GP)+r**2
       END FUNCTION g
 
-      REAL(KIND=GP) FUNCTION dg(z)
-      REAL(KIND=GP), INTENT(IN) :: z
-      dg = 2.3_GP*COS(2.3_GP*z+0.4_GP)+2*z
+      REAL(KIND=GP) FUNCTION dg(r)
+      REAL(KIND=GP), INTENT(IN) :: r
+      dg = 2.3_GP*COS(2.3_GP*r+0.4_GP)+2*r
       END FUNCTION dg
 
       END PROGRAM prueba_z

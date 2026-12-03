@@ -48,7 +48,7 @@
          ! (theta,phi), en lugar del de la FFT 2D de FFTW
          TYPE(C_PTR)         :: planrxy
          INTEGER(kind=ikind) :: plancz
-         INTEGER :: nlat,nphi,nz,nlm
+         INTEGER :: nlat,nphi,nrc,nlm
       END TYPE FFTPLAN
       SAVE
 
