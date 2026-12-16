@@ -1,13 +1,16 @@
 ! =====================================================================
 ! NAME       : heat_solver.f90
 ! DESCRIPTION: Ecuación del calor para un escalar T en la cáscara
-!              rint < r < rext:
+!              rint < r < rext, advectado por una velocidad fija u:
 !
-!              dT/dt = kappa Lap T + f
+!              dT/dt = -u.grad(T) + kappa Lap T + f
 !
 !              con el laplaciano escalar en (lm,r) (laplr),
-!              d^2T/dr^2 + (2/r) dT/dr - l(l+1) T/r^2. Al final de cada
-!              etapa, s_imposebc impone la temperatura de las paredes.
+!              d^2T/dr^2 + (2/r) dT/dr - l(l+1) T/r^2, y la advección
+!              de advect3. Por ahora u es la rotación rígida alrededor
+!              del eje z, u = omega r sin(theta) e_phi, armada en init
+!              en la grilla. Al final de cada etapa, s_imposebc impone
+!              la temperatura de las paredes.
 !
 !              State ordering is:
 !                T
@@ -22,6 +25,7 @@
 !              fodir   : changes class binary output dir (default: odir)
 !              todir   : changes the class TXT output dir (default: '.')
 !              kappa   : thermal diffusivity
+!              omega   : velocidad angular de la rotación rígida u
 !
 !              and a "&scalbound" namelist with:
 !              sbcint  : condición de borde en r = rint ('fixed')
@@ -40,6 +44,7 @@ module heat_mod
   ! ================= Solver traits ===================================
   type, public  :: HeatTraits
     real(kind=GP) :: kappa = 0.0_GP  ! thermal diffusivity
+    real(kind=GP) :: omega = 0.0_GP  ! angular velocity of u
   end type HeatTraits
 
   ! ================= Solver ==========================================
@@ -50,6 +55,7 @@ module heat_mod
     type (HeatTraits) :: traits_
     type  (BCPLAN)    :: splanbc_          ! scalar boundary plan
     integer           :: SCALAR            ! position of T in the state
+    real(kind=GP), allocatable :: vr_(:,:,:),vt_(:,:,:),vp_(:,:,:) ! u in the grid
   CONTAINS
     procedure, public :: init          =>          init_impl ! init method
     procedure, public :: dudt          =>          dudt_impl ! RHS method
@@ -76,16 +82,18 @@ CONTAINS
     use commtypes
     use status
     use fft
+    use mpivars, only: ksta,kend
+    use grid, only: nlat,nphi,theta,r
     class(HeatSolver), intent (inout) :: this
 
     ! Temporary data to read from namelists:
     character(len=15)  :: sbcint,sbcext
-    real  (kind=GP)    :: kappa,tint,text
+    real  (kind=GP)    :: kappa,omega,tint,text
     character(len=128) :: fidir,fodir,todir
-    integer            :: ierr
+    integer            :: ierr,i,j,k
 
     ! Required namelists:
-    namelist / HEAT      / fidir,fodir,todir,kappa
+    namelist / HEAT      / fidir,fodir,todir,kappa,omega
     namelist / scalbound / sbcint,sbcext,tint,text
 
     call MPI_COMM_SIZE(MPI_COMM_WORLD,this%nprocs_,ierr)
@@ -96,6 +104,7 @@ CONTAINS
     fodir = odir ! Set the default to status odir
     todir = '.'  ! Set the default to the current dir
     kappa = 0.0_GP
+    omega = 0.0_GP
     if ( this%myrank_ .eq. 0 ) then
       open(1,file=this%infile_,status='unknown',form="formatted")
       read(1,NML=HEAT)
@@ -106,6 +115,22 @@ CONTAINS
     call MPI_BCAST(todir,128,MPI_CHARACTER,0,MPI_COMM_WORLD,ierr)
     call MPI_BCAST(kappa,1  ,GC_REAL      ,0,MPI_COMM_WORLD,ierr)
     this%traits_%kappa = kappa
+
+    ! Velocidad fija en la grilla: rotación rígida alrededor del eje z
+    call MPI_BCAST(omega,1  ,GC_REAL      ,0,MPI_COMM_WORLD,ierr)
+    this%traits_%omega = omega
+    allocate(this%vr_(nlat,nphi,ksta:kend))
+    allocate(this%vt_(nlat,nphi,ksta:kend))
+    allocate(this%vp_(nlat,nphi,ksta:kend))
+    do k = ksta,kend
+       do j = 1,nphi
+          do i = 1,nlat
+             this%vr_(i,j,k) = 0.0_GP
+             this%vt_(i,j,k) = 0.0_GP
+             this%vp_(i,j,k) = omega*r(k)*sin(theta(i))
+          end do
+       end do
+    end do
 
     ! Boundary conditions for the scalar, en rint y rext
     sbcint = ""; sbcext = ""
@@ -139,10 +164,10 @@ CONTAINS
   ! ===================================================================
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  !! Function to compute RHS: kappa Lap T + f. El laplaciano va
-  !! en un temporario, porque el stepper pasa el mismo arreglo
-  !! como uin y como dudt; las condiciones de borde se imponen
-  !! en end_stage
+  !! Function to compute RHS: -u.grad(T) + kappa Lap T + f. El
+  !! laplaciano y la advección van en temporarios, porque el
+  !! stepper pasa el mismo arreglo como uin y como dudt; las
+  !! condiciones de borde se imponen en end_stage
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   subroutine dudt_impl(this, time, uin, uf, dt, dudt)
     use grid, only: nrc
@@ -155,7 +180,7 @@ CONTAINS
     type (GStateComp), intent(inout), target    :: uin(:),uf(:)
     type (GStateComp), intent(inout), target    :: dudt(:)
     complex (kind=GP), pointer, dimension(:,:)  :: tt,ft,dtt
-    complex (kind=GP), pointer, dimension(:,:)  :: C1
+    complex (kind=GP), pointer, dimension(:,:)  :: C1,C2
     real    (kind=GP)                           :: kappa
     integer                                     :: k,lm
     logical                                     :: bret
@@ -173,6 +198,15 @@ CONTAINS
     ! Laplaciano de T, en (lm,r)
     call this%workspace_%get_complex_tmp(C1,bret)
     call laplr(tt,C1)
+    ! Advección -u.grad(T), en (lm,r), solo si hay velocidad: sin
+    ! omega, advect3 haría cuatro transformadas para sumar cero. C2
+    ! se pone en cero porque el temporario sale del pool sucio
+    call this%workspace_%get_complex_tmp(C2,bret)
+    if (this%traits_%omega /= 0.0_GP) then
+       call advect3(this%vr_,this%vt_,this%vp_,tt,C2)
+    else
+       C2 = 0.0_GP
+    end if
 
 #if defined(GHOST_GPU)
 !$omp target teams distribute parallel do collapse(2) if(target: gdev_active)
@@ -181,11 +215,12 @@ CONTAINS
 #endif
     do k = 1,nrc
        do lm = lmsta,lmend
-          dtt(lm,k) = kappa*C1(lm,k)+ft(lm,k)
+          dtt(lm,k) = kappa*C1(lm,k)+C2(lm,k)+ft(lm,k)
        end do
     end do
 
     call this%workspace_%free_complex_tmp(C1)
+    call this%workspace_%free_complex_tmp(C2)
   end subroutine dudt_impl
 
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -245,6 +280,9 @@ CONTAINS
     if (associated(this%workspace_)) nullify(this%workspace_)
     if (associated(this%planio_))    nullify(this%planio_)
     if (allocated(this%sstate_))     deallocate(this%sstate_)
+    if (allocated(this%vr_))         deallocate(this%vr_)
+    if (allocated(this%vt_))         deallocate(this%vt_)
+    if (allocated(this%vp_))         deallocate(this%vp_)
   end subroutine HeatSolver_dtor
 
 
