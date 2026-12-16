@@ -17,10 +17,11 @@
 ! Versión sphp, transformadas vectoriales: de un vector
 ! (v_r,v_theta,v_phi)(theta,phi,r) a sus coeficientes (Q,S,T)(lm,r)
 ! de SHTns, v = Q Y e_r + S r grad(Y) - T r x grad(Y), plano por
-! plano, y al revés. Usan el plan, la FFT en r y los cambios de
-! reparto de sphp_sca.F90; el reparto es el mismo: por planos
-! (ksta:kend) en el espacio físico y por lm (lmsta:lmend) en el
-! espectral.
+! plano, y al revés. También el gradiente angular de un escalar
+! (fftp2d_complex_to_grad_xy). Usan el plan, la FFT en r y los
+! cambios de reparto de sphp_sca.F90; el reparto es el mismo: por
+! planos (ksta:kend) en el espacio físico y por lm (lmsta:lmend) en
+! el espectral.
 !
 ! 2007 Pablo D. Mininni.
 !      National Center for Atmospheric Research.
@@ -163,3 +164,60 @@
 
       RETURN
       END SUBROUTINE fftp2d_qst_to_vec
+
+!*****************************************************************
+      SUBROUTINE fftp2d_complex_to_grad_xy(plan,in,vt,vp,comm)
+!-----------------------------------------------------------------
+! Computes the angular gradient of a scalar with SHTns, plane by
+! plane, after the transposition between tasks: from the
+! coefficients f to the angular components of the vector,
+! (v_theta,v_phi), with v = S r grad(Y) and S = f, the angular part
+! of r grad(f). If the input array has shape (nlm,nrc), con los lm
+! en el orden de SHTns, the output arrays have shape
+! (nlat,nphi,nrc). The input data is not destroyed: los bloques se
+! mandan directamente desde in, y SH_to_grad_spat no cambia los
+! coeficientes.
+!
+! Parameters
+!     plan  : the FCPLAN plan (see fcgram_mod.f90) [IN]
+!     in    : complex input array f(lm,r) [IN]
+!     vt,vp : real output arrays v_theta, v_phi [OUT]
+!     comm  : the MPI communicator (handle) [IN]
+!-----------------------------------------------------------------
+
+      USE fprecision
+      USE mpivars
+      USE commtypes
+      USE fcgram
+      USE gtimer
+!$    USE threads
+      IMPLICIT NONE
+
+      TYPE(FCPLAN), INTENT(IN) :: plan
+
+      COMPLEX(KIND=GP), INTENT(IN), DIMENSION(lmsta:lmend,plan%r%n) :: in
+      REAL(KIND=GP), INTENT(OUT), DIMENSION(plan%x%n,plan%y%n,ksta:kend) :: vt,vp
+
+      TYPE(MPI_Comm)   , INTENT(IN)            :: comm
+      INTEGER :: k
+
+      CALL GTStart(htot)
+!
+! Cambio de reparto entre las tareas, de mis lm a mis planos,
+! directamente desde in
+!
+      CALL fftp3d_redist_lm_to_k(plan,in,plan%plancr%carr1,comm)
+!
+! 2D gradient transform in each plane using the SHTns library, from
+! all the lm of the plane, recibidos en el cambio de reparto
+!
+      CALL GTStart(hfft)
+      DO k = ksta,kend
+         CALL SH_to_grad_spat(plan%plancr%planrxy,plan%plancr%carr1(:,k), &
+                 vt(:,:,k),vp(:,:,k))
+      END DO
+      CALL GTStop(hfft); ffttime = ffttime + GTGetTime(hfft)
+      CALL GTStop(htot); tottime = tottime + GTGetTime(htot)
+
+      RETURN
+      END SUBROUTINE fftp2d_complex_to_grad_xy
